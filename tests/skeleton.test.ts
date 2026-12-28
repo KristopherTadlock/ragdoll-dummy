@@ -52,7 +52,8 @@ describe('skeleton table', () => {
     // angular velocity about flexAxis must give the distal end a +Z
     // velocity component: that is what makes positive = flexion.
     for (const joint of JOINTS) {
-      if (joint.id.startsWith('ankle')) continue;
+      // Ankle flexion lifts toes; knee flexion moves the heel backward.
+      if (joint.id.startsWith('ankle') || joint.id.startsWith('knee')) continue;
       const child = segmentById.get(joint.child)!;
       const r = {
         x: child.distal.x - joint.position.x,
@@ -61,6 +62,19 @@ describe('skeleton table', () => {
       };
       const velocity = vCross(joint.flexAxis, r);
       expect(velocity.z, joint.id).toBeGreaterThan(0);
+    }
+  });
+
+  it('knee positive flexion moves the heel backward', () => {
+    for (const id of ['kneeL', 'kneeR']) {
+      const joint = JOINTS.find((j) => j.id === id)!;
+      const child = segmentById.get(joint.child)!;
+      const r = {
+        x: child.distal.x - joint.position.x,
+        y: child.distal.y - joint.position.y,
+        z: child.distal.z - joint.position.z,
+      };
+      expect(vCross(joint.flexAxis, r).z).toBeLessThan(0);
     }
   });
 

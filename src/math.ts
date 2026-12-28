@@ -120,7 +120,9 @@ export const qSlerp = (a: Quat, b: Quat, t: number): Quat => {
  */
 export function swingTwistAngles(qIn: Quat): { twist: number; flex: number; lateral: number } {
   const q = qNorm(qIn);
-  const twist = 2 * Math.atan2(q.x, q.w);
+  let twist = 2 * Math.atan2(q.x, q.w);
+  if (twist > Math.PI) twist -= 2 * Math.PI;
+  if (twist < -Math.PI) twist += 2 * Math.PI;
   const qTwist = qNorm(quat(q.x, 0, 0, q.w));
   const qSwing = qMul(q, qConj(qTwist));
   // Rotation vector of the swing part.

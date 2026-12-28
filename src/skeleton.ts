@@ -236,8 +236,10 @@ export const JOINTS: JointDef[] = [
   // Hip lateral: negative is abduction on the left, positive on the right.
   joint('hipL', 'Hip L', 'pelvis', 'thighL', vec(0.1, 0.95, 0),
     { twist: [-40, 40], flex: [-25, 115], lateral: [-40, 25] }, 2.5),
+  // Knee flexion moves the shank distal end backward, opposite to hip
+  // flexion, so its flex axis is +X where the hip's is -X.
   joint('kneeL', 'Knee L', 'thighL', 'shankL', vec(0.1, 0.52, 0),
-    { twist: [0, 0], flex: [0, 135], lateral: [0, 0] }, 1),
+    { twist: [0, 0], flex: [0, 135], lateral: [0, 0] }, 1, vec(1, 0, 0)),
   // Ankle flex: positive is dorsiflexion, negative plantarflexion.
   // Lateral: positive is inversion on the left, eversion on the right.
   joint('ankleL', 'Ankle L', 'shankL', 'footL', vec(0.1, 0.09, -0.01),
@@ -245,7 +247,7 @@ export const JOINTS: JointDef[] = [
   joint('hipR', 'Hip R', 'pelvis', 'thighR', vec(-0.1, 0.95, 0),
     { twist: [-40, 40], flex: [-25, 115], lateral: [-25, 40] }, 2.5),
   joint('kneeR', 'Knee R', 'thighR', 'shankR', vec(-0.1, 0.52, 0),
-    { twist: [0, 0], flex: [0, 135], lateral: [0, 0] }, 1),
+    { twist: [0, 0], flex: [0, 135], lateral: [0, 0] }, 1, vec(1, 0, 0)),
   joint('ankleR', 'Ankle R', 'shankR', 'footR', vec(-0.1, 0.09, -0.01),
     { twist: [0, 0], flex: [-45, 18], lateral: [-35, 15] }, 0.4, vec(-1, 0, 0)),
 ];
