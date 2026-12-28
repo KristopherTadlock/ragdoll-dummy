@@ -1,0 +1,370 @@
+/**
+ * First-person camera + grab input for mouse/keyboard and iPad touch
+ * (docs/DESIGN.md section 7).
+ *
+ * Desktop: WASD/QE move, right-drag pans, left-drag on a limb grabs,
+ * wheel adjusts grab depth. Touch: finger on a limb grabs, finger on
+ * empty space pans, second finger adjusts grab depth, pinch dollies,
+ * virtual thumbstick moves. Multi-touch tracked per pointer ID; one
+ * grab at a time.
+ */
+
+import {
+  type Vec3,
+  vAdd,
+  vDot,
+  vLen,
+  vNorm,
+  vScale,
+  vSub,
+  vec,
+} from '../math';
+import type { SegmentId } from '../skeleton';
+import type { PickResult } from '../render/scene';
+
+export interface ControlCallbacks {
+  pick(ndcX: number, ndcY: number): PickResult | null;
+  rayThrough(ndcX: number, ndcY: number): { origin: Vec3; direction: Vec3 };
+  cameraBasis(): { forward: Vec3; right: Vec3 };
+  onGrab(segmentId: SegmentId, point: Vec3): void;
+  onGrabTarget(target: Vec3): void;
+  onReleaseGrab(): void;
+  onHover(segmentId: SegmentId | null): void;
+  onReset(): void;
+  onFirstInteraction(): void;
+}
+
+type PointerRole = 'grab' | 'pan' | 'depth' | 'pinch';
+
+interface TrackedPointer {
+  id: number;
+  x: number;
+  y: number;
+  role: PointerRole;
+  pointerType: string;
+}
+
+const clamp = (v: number, min: number, max: number): number =>
+  Math.max(min, Math.min(max, v));
+
+export class Controls {
+  position: Vec3 = vec(0, 1.7, 3.4);
+  yaw = 0; // facing -Z at yaw 0
+  pitch = -0.12;
+  sensitivity = 1;
+
+  private readonly canvas: HTMLCanvasElement;
+  private readonly callbacks: ControlCallbacks;
+  private readonly pointers = new Map<number, TrackedPointer>();
+  private readonly keys = new Set<string>();
+  private grabPointerId: number | null = null;
+  private dragPlanePoint: Vec3 = vec();
+  private dragPlaneNormal: Vec3 = vec(0, 0, 1);
+  private desiredTarget: Vec3 | null = null;
+  private currentTarget: Vec3 | null = null;
+  private pinchDistance = 0;
+  private interacted = false;
+  stickVector: Vec3 = vec(); // x = strafe, z = forward, set by thumbstick
+
+  constructor(canvas: HTMLCanvasElement, callbacks: ControlCallbacks) {
+    this.canvas = canvas;
+    this.callbacks = callbacks;
+    const stored = Number(localStorage.getItem('ragdoll.sensitivity'));
+    if (stored > 0) this.sensitivity = clamp(stored, 0.3, 2.5);
+
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerUp);
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  setSensitivity(value: number): void {
+    this.sensitivity = clamp(value, 0.3, 2.5);
+    localStorage.setItem('ragdoll.sensitivity', String(this.sensitivity));
+  }
+
+  get grabbing(): boolean {
+    return this.grabPointerId !== null;
+  }
+
+  releaseGrab(): void {
+    if (this.grabPointerId === null) return;
+    this.pointers.delete(this.grabPointerId);
+    this.grabPointerId = null;
+    this.desiredTarget = null;
+    this.currentTarget = null;
+    this.callbacks.onReleaseGrab();
+  }
+
+  // ------------------------------------------------------------- pointers
+
+  private markInteracted(): void {
+    if (!this.interacted) {
+      this.interacted = true;
+      this.callbacks.onFirstInteraction();
+    }
+  }
+
+  private ndc(event: PointerEvent): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      y: -(((event.clientY - rect.top) / rect.height) * 2 - 1),
+    };
+  }
+
+  private onPointerDown = (event: PointerEvent): void => {
+    this.markInteracted();
+    this.canvas.setPointerCapture(event.pointerId);
+    const isTouch = event.pointerType === 'touch' || event.pointerType === 'pen';
+
+    // Second finger while grabbing: depth control.
+    if (isTouch && this.grabbing && this.pointers.size >= 1) {
+      this.pointers.set(event.pointerId, {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        role: 'depth', pointerType: event.pointerType,
+      });
+      return;
+    }
+    // Second finger while panning: pinch dolly.
+    if (isTouch && this.pointers.size === 1 && !this.grabbing) {
+      const [first] = this.pointers.values();
+      first!.role = 'pinch';
+      this.pointers.set(event.pointerId, {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        role: 'pinch', pointerType: event.pointerType,
+      });
+      this.pinchDistance = Math.hypot(
+        event.clientX - first!.x, event.clientY - first!.y,
+      );
+      return;
+    }
+    if (this.pointers.size > 0) return;
+
+    if (event.pointerType === 'mouse' && event.button === 2) {
+      this.pointers.set(event.pointerId, {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        role: 'pan', pointerType: event.pointerType,
+      });
+      return;
+    }
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+
+    const { x, y } = this.ndc(event);
+    const hit = this.callbacks.pick(x, y);
+    if (hit && !this.grabbing) {
+      this.grabPointerId = event.pointerId;
+      this.pointers.set(event.pointerId, {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        role: 'grab', pointerType: event.pointerType,
+      });
+      const { forward } = this.callbacks.cameraBasis();
+      // Vertical drag plane through the grab point, facing the camera:
+      // pointer up = lift, pointer sideways = drag sideways.
+      const horizontal = vNorm(vec(forward.x, 0, forward.z));
+      this.dragPlaneNormal = vLen(horizontal) > 0.01 ? horizontal : vec(0, 0, 1);
+      this.dragPlanePoint = { ...hit.point };
+      this.desiredTarget = { ...hit.point };
+      this.currentTarget = { ...hit.point };
+      this.callbacks.onGrab(hit.segmentId, hit.point);
+      this.callbacks.onHover(hit.segmentId);
+    } else if (isTouch) {
+      // Finger on empty space pans the camera.
+      this.pointers.set(event.pointerId, {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        role: 'pan', pointerType: event.pointerType,
+      });
+    }
+  };
+
+  private onPointerMove = (event: PointerEvent): void => {
+    const pointer = this.pointers.get(event.pointerId);
+    if (!pointer) {
+      if (event.pointerType === 'mouse') {
+        const { x, y } = this.ndc(event);
+        this.callbacks.onHover(this.callbacks.pick(x, y)?.segmentId ?? null);
+      }
+      return;
+    }
+    const dx = event.clientX - pointer.x;
+    const dy = event.clientY - pointer.y;
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+
+    switch (pointer.role) {
+      case 'pan':
+        this.pan(dx, dy);
+        break;
+      case 'grab': {
+        const { x, y } = this.ndc(event);
+        const target = this.dragPlaneTarget(x, y);
+        if (target) this.desiredTarget = target;
+        break;
+      }
+      case 'depth':
+        this.adjustDepth(-dy * 0.004);
+        break;
+      case 'pinch': {
+        const others = [...this.pointers.values()].filter((p) => p.id !== pointer.id);
+        if (others.length === 1) {
+          const other = others[0]!;
+          const distance = Math.hypot(pointer.x - other.x, pointer.y - other.y);
+          if (this.pinchDistance > 0) {
+            this.dolly((distance - this.pinchDistance) * 0.006);
+          }
+          this.pinchDistance = distance;
+          this.pan(dx / 2, dy / 2);
+        }
+        break;
+      }
+    }
+  };
+
+  private onPointerUp = (event: PointerEvent): void => {
+    const pointer = this.pointers.get(event.pointerId);
+    this.pointers.delete(event.pointerId);
+    if (!pointer) return;
+    if (pointer.role === 'grab') {
+      this.grabPointerId = null;
+      this.desiredTarget = null;
+      this.currentTarget = null;
+      this.callbacks.onReleaseGrab();
+      this.callbacks.onHover(null);
+    }
+    if (pointer.role === 'pinch') {
+      // Remaining finger goes back to panning.
+      for (const remaining of this.pointers.values()) {
+        if (remaining.role === 'pinch') remaining.role = 'pan';
+      }
+      this.pinchDistance = 0;
+    }
+  };
+
+  private onWheel = (event: WheelEvent): void => {
+    event.preventDefault();
+    this.markInteracted();
+    if (this.grabbing) {
+      this.adjustDepth(-event.deltaY * 0.0022);
+    } else {
+      this.dolly(-event.deltaY * 0.0022);
+    }
+  };
+
+  // -------------------------------------------------------------- actions
+
+  private pan(dx: number, dy: number): void {
+    const speed = 0.0035 * this.sensitivity;
+    this.yaw -= dx * speed;
+    this.pitch = clamp(this.pitch - dy * speed, -1.45, 1.45);
+  }
+
+  private dolly(distance: number): void {
+    const { forward } = this.callbacks.cameraBasis();
+    this.position = vAdd(this.position, vScale(forward, distance));
+    this.clampCamera();
+  }
+
+  private adjustDepth(delta: number): void {
+    if (!this.desiredTarget) return;
+    const { forward } = this.callbacks.cameraBasis();
+    const move = vScale(forward, clamp(delta, -0.5, 0.5));
+    this.dragPlanePoint = vAdd(this.dragPlanePoint, move);
+    this.desiredTarget = vAdd(this.desiredTarget, move);
+  }
+
+  private dragPlaneTarget(ndcX: number, ndcY: number): Vec3 | null {
+    const { origin, direction } = this.callbacks.rayThrough(ndcX, ndcY);
+    const denominator = vDot(direction, this.dragPlaneNormal);
+    if (Math.abs(denominator) < 1e-6) return null;
+    const t = vDot(vSub(this.dragPlanePoint, origin), this.dragPlaneNormal) / denominator;
+    if (t < 0) return null;
+    const point = vAdd(origin, vScale(direction, t));
+    point.y = clamp(point.y, 0.03, 4.5);
+    const horizontal = Math.hypot(point.x, point.z);
+    if (horizontal > 8) {
+      point.x *= 8 / horizontal;
+      point.z *= 8 / horizontal;
+    }
+    return point;
+  }
+
+  private clampCamera(): void {
+    this.position.y = clamp(this.position.y, 0.25, 6);
+    const horizontal = Math.hypot(this.position.x, this.position.z);
+    if (horizontal > 12) {
+      this.position.x *= 12 / horizontal;
+      this.position.z *= 12 / horizontal;
+    }
+  }
+
+  // ------------------------------------------------------------- keyboard
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (event.code === 'Space') event.preventDefault();
+    if (event.repeat) return;
+    this.markInteracted();
+    if (event.code === 'KeyR') {
+      this.releaseGrab();
+      this.callbacks.onReset();
+      return;
+    }
+    if (event.code === 'Escape') {
+      this.releaseGrab();
+      return;
+    }
+    this.keys.add(event.code);
+  };
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    this.keys.delete(event.code);
+  };
+
+  // ----------------------------------------------------------------- loop
+
+  /** Advance camera movement and grab-target smoothing. */
+  update(dt: number): void {
+    const speed = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 6 : 2.4) * dt;
+    const forward = vec(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const right = vec(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const move = vec();
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) move.z += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) move.z -= 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) move.x -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) move.x += 1;
+    if (this.keys.has('KeyE') || this.keys.has('Space')) move.y += 1;
+    if (this.keys.has('KeyQ') || this.keys.has('ControlLeft') || this.keys.has('ControlRight')) move.y -= 1;
+    move.x += this.stickVector.x;
+    move.z += this.stickVector.z;
+    const length = Math.hypot(move.x, move.z);
+    if (length > 1) {
+      move.x /= length;
+      move.z /= length;
+    }
+    this.position = vAdd(
+      this.position,
+      vAdd(
+        vAdd(vScale(forward, move.z * speed), vScale(right, move.x * speed)),
+        vec(0, move.y * speed, 0),
+      ),
+    );
+    this.clampCamera();
+
+    // Smooth the grab target with a speed limit so a fast flick stretches
+    // the spring instead of teleporting the anchor.
+    if (this.grabbing && this.desiredTarget && this.currentTarget) {
+      const delta = vSub(this.desiredTarget, this.currentTarget);
+      const distance = vLen(delta);
+      const maxStep = 7 * dt;
+      this.currentTarget =
+        distance <= maxStep
+          ? { ...this.desiredTarget }
+          : vAdd(this.currentTarget, vScale(delta, maxStep / distance));
+      this.callbacks.onGrabTarget(this.currentTarget);
+    }
+  }
+}

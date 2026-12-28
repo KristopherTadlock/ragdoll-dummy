@@ -93,7 +93,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     // Jolt (embedded WASM) + Three.js are legitimately large single chunks.
-    chunkSizeWarningLimit: 4096,
+    chunkSizeWarningLimit: 5120,
   },
   plugins: [serviceWorkerPlugin()],
 });

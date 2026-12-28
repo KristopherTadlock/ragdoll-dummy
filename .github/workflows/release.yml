@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Package dist zip with checksum
+        run: |
+          cd dist
+          zip -r "../ragdoll-dummy-${GITHUB_REF_NAME}.zip" .
+          cd ..
+          sha256sum "ragdoll-dummy-${GITHUB_REF_NAME}.zip" > "ragdoll-dummy-${GITHUB_REF_NAME}.zip.sha256"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "ragdoll-dummy-${GITHUB_REF_NAME}.zip" \
+            "ragdoll-dummy-${GITHUB_REF_NAME}.zip.sha256" \
+            --title "Ragdoll Dummy ${GITHUB_REF_NAME}" \
+            --notes "Play in the browser (desktop or iPad): https://kristophertadlock.github.io/ragdoll-dummy/
+
+          The zip is the same static build that GitHub Pages serves; unzip it behind any static file server to run it yourself."

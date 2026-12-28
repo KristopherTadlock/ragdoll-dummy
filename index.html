@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Ragdoll Dummy</title>
+    <meta
+      name="description"
+      content="First-person ragdoll dummy physics toy for desktop and iPad. Grab a limb, lift the wooden dummy, drop it."
+    />
+    <meta name="theme-color" content="#bccfd8" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Ragdoll" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="loading" role="status">Loading the dummy…</div>
+
+    <header id="hud-top">
+      <div id="title">Ragdoll Dummy <span id="version"></span></div>
+      <div id="hud-buttons">
+        <button id="reset" type="button">Reset</button>
+        <button id="help-toggle" type="button" aria-expanded="false">Help</button>
+      </div>
+    </header>
+
+    <div id="hint">
+      Drag a limb to lift the dummy. Right-drag to look around, WASD to move.
+    </div>
+
+    <section id="help" hidden>
+      <h2>Controls</h2>
+      <h3>Desktop</h3>
+      <ul>
+        <li><strong>Left-drag a limb</strong> — grab, lift, throw</li>
+        <li><strong>Wheel while grabbing</strong> — push / pull depth</li>
+        <li><strong>Right-drag</strong> — pan camera</li>
+        <li><strong>WASD</strong> — move, <strong>Q/E</strong> down/up, <strong>Shift</strong> faster</li>
+        <li><strong>R</strong> — reset dummy, <strong>Esc</strong> — release grab</li>
+      </ul>
+      <h3>iPad</h3>
+      <ul>
+        <li><strong>Finger on a limb</strong> — grab and drag</li>
+        <li><strong>Finger on empty space</strong> — pan camera</li>
+        <li><strong>Second finger up/down while grabbing</strong> — depth</li>
+        <li><strong>Pinch</strong> — dolly, <strong>thumbstick</strong> — move</li>
+      </ul>
+      <label id="sensitivity-row">
+        Look sensitivity
+        <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" />
+      </label>
+      <p id="install-note">
+        On iPad: Share → Add to Home Screen to install. Works offline after
+        the first load.
+      </p>
+    </section>
+
+    <div id="thumbstick" aria-hidden="true">
+      <div id="thumbstick-knob"></div>
+    </div>
+
+    <div id="debug" hidden></div>
+    <button id="update-toast" type="button" hidden>
+      A new version is ready — tap to reload
+    </button>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
