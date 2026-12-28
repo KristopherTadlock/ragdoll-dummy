@@ -333,13 +333,20 @@ export class Controls {
   // ------------------------------------------------------------- keyboard
 
   private onKeyDown = (event: KeyboardEvent): void => {
+    // Only Space/Enter/arrows belong to a focused form control; WASD/R
+    // must keep working after clicking a HUD button.
     const target = event.target as HTMLElement | null;
     const inFormControl =
       target instanceof HTMLInputElement ||
       target instanceof HTMLButtonElement ||
       target instanceof HTMLTextAreaElement;
-    if (event.code === 'Space' && !inFormControl) event.preventDefault();
-    if (inFormControl && event.code !== 'Escape') return;
+    if (
+      inFormControl &&
+      (event.code === 'Space' || event.code === 'Enter' || event.code.startsWith('Arrow'))
+    ) {
+      return;
+    }
+    if (event.code === 'Space') event.preventDefault();
     if (event.repeat) return;
     this.markInteracted();
     if (event.code === 'KeyR') {

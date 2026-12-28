@@ -62,6 +62,9 @@ export interface JointAngles {
   lateralDeg: number;
 }
 
+/** Spawn height above ground so tilted foot boxes clear y=0. */
+const SPAWN_LIFT = 0.03;
+
 const AXIS = {
   translationX: 0,
   translationY: 1,
@@ -93,14 +96,14 @@ export class Dummy {
   readonly grabSpring = { damping: 1 };
 
   /**
-   * Spring frequency for a segment mass, targeting ~20 kN/m stiffness:
+   * Spring frequency for a segment mass, targeting ~40 kN/m stiffness:
    * a fixed 20 Hz on the 23.5 kg chest would be ~370 kN/m, while the
    * same stiffness on a 0.4 kg hand needs ~22 Hz. Stretch under the
    * dummy's full weight is then ~4 cm regardless of what you grab.
    */
   private grabFrequency(mass: number): number {
-    const frequency = Math.sqrt(20000 / mass) / (2 * Math.PI);
-    return Math.max(3, Math.min(30, frequency));
+    const frequency = Math.sqrt(40000 / mass) / (2 * Math.PI);
+    return Math.max(3, Math.min(40, frequency));
   }
 
   constructor(world: PhysicsWorld) {
@@ -122,6 +125,7 @@ export class Dummy {
     SEGMENTS.forEach((def, index) => {
       const { shape, disposables } = this.createShape(def);
       const com = segmentCom(def);
+      com.y += SPAWN_LIFT;
       const spawnQuat = segmentSpawnQuat(def);
       const pos = new jolt.RVec3(com.x, com.y, com.z);
       const rot = new jolt.Quat(spawnQuat.x, spawnQuat.y, spawnQuat.z, spawnQuat.w);
@@ -194,10 +198,15 @@ export class Dummy {
     const offset = shapeOffsetLocal(def);
     const offsetVec = new jolt.Vec3(offset.x, offset.y, offset.z);
     const identity = new jolt.Quat(0, 0, 0, 1);
-    const wrapped = new jolt.RotatedTranslatedShapeSettings(offsetVec, identity, inner);
+    const translated = new jolt.RotatedTranslatedShapeSettings(offsetVec, identity, inner);
+    // Body origin is the biomechanics COM; without this wrapper Jolt
+    // would put the COM at the geometric center and every joint/grab
+    // anchor (declared LocalToBodyCOM) would be offset by up to 26 mm.
+    const comOffset = new jolt.Vec3(-offset.x, -offset.y, -offset.z);
+    const wrapped = new jolt.OffsetCenterOfMassShapeSettings(comOffset, translated);
     const result = wrapped.Create();
     const shape = result.Get();
-    return { shape, disposables: [result, wrapped, inner] };
+    return { shape, disposables: [result, wrapped, translated, inner] };
   }
 
   private createJoint(joint: JointDef): JoltConstraint {
@@ -388,7 +397,7 @@ export class Dummy {
   get grabStretch(): number {
     if (!this.grabState) return 0;
     const point = this.grabPointWorld();
-    return point ? vLen(vSub(this.grabState.target, point)) : 0;
+    return point ? vLen(vSub(this.grabState.anchorPosition, point)) : 0;
   }
 
   /** Current world position of the grab point, or null when not grabbing. */
@@ -402,6 +411,7 @@ export class Dummy {
     this.releaseGrab();
     const { jolt, system, bodyInterface } = this.world;
     const state = this.getSegment(segmentId);
+    worldPoint = { ...worldPoint };
     const localPoint = qRotate(qConj(state.rotation), vSub(worldPoint, state.position));
 
     // Kinematic anchor at the target point; a SixDOF constraint with
@@ -500,6 +510,16 @@ export class Dummy {
       distance <= maxStep
         ? { ...this.grabState.target }
         : vAdd(this.grabState.anchorPosition, vScale(delta, maxStep / distance));
+    // Force cap: capping anchor-to-point stretch at 0.15 m bounds spring
+    // force (stiffness ~40 kN/m nominal, less in effective-mass terms)
+    // and stops a fast flick from storing slingshot energy. A tighter
+    // cap cannot lift the dummy by one wrist through the arm chain.
+    const point = this.grabPointWorld()!;
+    const stretch = vSub(this.grabState.anchorPosition, point);
+    const stretchLength = vLen(stretch);
+    if (stretchLength > 0.15) {
+      this.grabState.anchorPosition = vAdd(point, vScale(stretch, 0.15 / stretchLength));
+    }
     const target = this.grabState.anchorPosition;
     bodyInterface.MoveKinematic(
       this.grabState.anchorBody.GetID(),

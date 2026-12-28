@@ -91,6 +91,19 @@ describe('skeleton table', () => {
     }
   });
 
+  it('ankle inversion/eversion is twist, yaw is near-locked', () => {
+    // Twist about the foot's long axis rolls the sole; left foot
+    // inverts further than it everts, right foot mirrors.
+    const left = JOINTS.find((j) => j.id === 'ankleL')!;
+    const right = JOINTS.find((j) => j.id === 'ankleR')!;
+    expect(left.limitsDeg.twist).toEqual([-35, 15]);
+    expect(right.limitsDeg.twist).toEqual([-15, 35]);
+    for (const joint of [left, right]) {
+      expect(Math.abs(joint.limitsDeg.lateral[0])).toBeLessThanOrEqual(5);
+      expect(Math.abs(joint.limitsDeg.lateral[1])).toBeLessThanOrEqual(5);
+    }
+  });
+
   it('elbows and knees cannot hyperextend', () => {
     for (const id of ['elbowL', 'elbowR', 'kneeL', 'kneeR']) {
       const joint = JOINTS.find((j) => j.id === id)!;

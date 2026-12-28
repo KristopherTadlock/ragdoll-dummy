@@ -16,6 +16,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Tag must match package.json version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          test "${GITHUB_REF_NAME}" = "v${VERSION}" || {
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json v${VERSION}"; exit 1; }
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

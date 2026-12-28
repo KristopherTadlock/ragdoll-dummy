@@ -49,6 +49,23 @@ function woodTexture(): THREE.Texture {
   return texture;
 }
 
+/** Collider-shaped geometry for the ?debug overlay. */
+function colliderGeometry(def: SegmentDef): THREE.BufferGeometry {
+  switch (def.shape.kind) {
+    case 'taperedCapsule': {
+      const length = segmentLength(def);
+      const radius = Math.max(def.shape.radiusProximal, def.shape.radiusDistal);
+      return new THREE.CapsuleGeometry(radius, Math.max(0.01, length - 2 * radius), 4, 10);
+    }
+    case 'box': {
+      const he = def.shape.halfExtents;
+      return new THREE.BoxGeometry(he.x * 2, he.y * 2, he.z * 2);
+    }
+    case 'sphere':
+      return new THREE.SphereGeometry(def.shape.radius, 12, 8);
+  }
+}
+
 function segmentGeometry(def: SegmentDef): THREE.BufferGeometry {
   const length = segmentLength(def);
   switch (def.shape.kind) {

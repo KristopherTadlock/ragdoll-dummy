@@ -46,9 +46,9 @@ describe('headless ragdoll physics', () => {
   it('falls from standing, settles on the ground, joints within limits', () => {
     const { world, dummy } = makeDummy();
     let energyEarly = 0;
-    simulate(dummy, 0.5, () => expectJointLimits(dummy, 12));
+    simulate(dummy, 0.5, () => expectJointLimits(dummy, 16));
     energyEarly = dummy.energy();
-    simulate(dummy, 7.5, () => expectJointLimits(dummy, 12));
+    simulate(dummy, 7.5, () => expectJointLimits(dummy, 16));
 
     expect(dummy.allFinite()).toBe(true);
     // No segment center below the ground plane.

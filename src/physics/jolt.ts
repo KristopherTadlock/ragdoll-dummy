@@ -88,6 +88,7 @@ export function createWorld(jolt: JoltModule): PhysicsWorld {
 
   system.OptimizeBroadPhase();
 
+  let destroyed = false;
   return {
     jolt,
     system,
@@ -98,6 +99,8 @@ export function createWorld(jolt: JoltModule): PhysicsWorld {
       return performance.now() - start;
     },
     destroy(): void {
+      if (destroyed) return;
+      destroyed = true;
       jolt.destroy(joltInterface);
     },
   };
