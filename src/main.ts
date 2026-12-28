@@ -33,9 +33,13 @@ async function main(): Promise<void> {
   updateToast.addEventListener('click', () => {
     void applyServiceWorkerUpdate();
   });
-  if (window.matchMedia('(pointer: coarse)').matches) {
+  const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+  if (coarsePointer) {
     hint.textContent = 'Drag a limb to lift the dummy. Drag empty space to look around.';
   }
+  const crosshair = element('crosshair');
+  const lockPrompt = element('lock-prompt');
+  lockPrompt.hidden = coarsePointer;
 
   const jolt = await loadJolt();
   const world = createWorld(jolt);
@@ -71,6 +75,11 @@ async function main(): Promise<void> {
       helpToggle.setAttribute('aria-expanded', 'false');
     },
     onFirstInteraction: () => hint.classList.add('faded'),
+    onPointerLockChange: (locked) => {
+      crosshair.hidden = !locked;
+      lockPrompt.hidden = locked || coarsePointer;
+      if (locked) hint.classList.add('faded');
+    },
   });
   window.setTimeout(() => hint.classList.add('faded'), 12000);
 

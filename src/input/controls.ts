@@ -2,8 +2,9 @@
  * First-person camera + grab input for mouse/keyboard and iPad touch
  * (docs/DESIGN.md section 7).
  *
- * Desktop: WASD/QE move, right-drag pans, left-drag on a limb grabs,
- * wheel adjusts grab depth. Touch: finger on a limb grabs, finger on
+ * Desktop: click captures the mouse (pointer lock); mouse movement pans,
+ * WASD/QE move, hold left button to grab the limb under the crosshair,
+ * wheel adjusts grab distance, Esc releases the mouse. Touch: finger on a limb grabs, finger on
  * empty space pans, second finger adjusts grab depth, pinch dollies,
  * virtual thumbstick moves. Multi-touch tracked per pointer ID; one
  * grab at a time.
@@ -33,6 +34,34 @@ export interface ControlCallbacks {
   onReset(): void;
   onEscape(): void;
   onFirstInteraction(): void;
+  onPointerLockChange(locked: boolean): void;
+}
+
+/**
+ * Grab target for pointer-lock mode: a point at `distance` from the
+ * camera along the crosshair ray, so looking up lifts the dummy and
+ * looking down lowers it. Clamped to the same bounds as cursor dragging.
+ */
+export function crosshairTarget(
+  position: Vec3,
+  yaw: number,
+  pitch: number,
+  distance: number,
+): Vec3 {
+  const cosPitch = Math.cos(pitch);
+  const forward = vec(
+    -Math.sin(yaw) * cosPitch,
+    Math.sin(pitch),
+    -Math.cos(yaw) * cosPitch,
+  );
+  const point = vAdd(position, vScale(forward, distance));
+  point.y = clamp(point.y, 0.03, 4.5);
+  const horizontal = Math.hypot(point.x, point.z);
+  if (horizontal > 8) {
+    point.x *= 8 / horizontal;
+    point.z *= 8 / horizontal;
+  }
+  return point;
 }
 
 type PointerRole = 'grab' | 'pan' | 'depth' | 'pinch';
@@ -65,6 +94,8 @@ export class Controls {
   private depthOffset = 0;
   private pinchDistance = 0;
   private interacted = false;
+  private pointerLocked = false;
+  private grabDistance = 0; // pointer-lock grab: camera-to-target distance
   stickVector: Vec3 = vec(); // x = strafe, z = forward, set by thumbstick
 
   constructor(canvas: HTMLCanvasElement, callbacks: ControlCallbacks) {
@@ -88,6 +119,47 @@ export class Controls {
     window.addEventListener('blur', this.onBlur);
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     canvas.addEventListener('lostpointercapture', this.onPointerUp);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+  }
+
+  get locked(): boolean {
+    return this.pointerLocked;
+  }
+
+  private onPointerLockChange = (): void => {
+    this.pointerLocked = document.pointerLockElement === this.canvas;
+    if (!this.pointerLocked) {
+      // Esc / focus loss: drop any grab so the dummy is never left
+      // hanging from a mouse the player no longer controls.
+      this.releaseGrab();
+      this.keys.clear();
+      this.callbacks.onHover(null);
+    }
+    this.callbacks.onPointerLockChange(this.pointerLocked);
+  };
+
+  private requestPointerLock(): void {
+    // unadjustedMovement disables OS mouse acceleration where supported
+    // (Chromium); fall back to a plain request where it is not.
+    const options = { unadjustedMovement: true } as PointerLockOptions;
+    try {
+      const result = this.canvas.requestPointerLock(options) as
+        | Promise<void>
+        | undefined;
+      result?.catch(() => {
+        try {
+          this.canvas.requestPointerLock();
+        } catch {
+          // Pointer lock unavailable: cursor-mode controls still work.
+        }
+      });
+    } catch {
+      try {
+        this.canvas.requestPointerLock();
+      } catch {
+        // Pointer lock unavailable: cursor-mode controls still work.
+      }
+    }
   }
 
   setSensitivity(value: number): void {
@@ -146,7 +218,19 @@ export class Controls {
 
   private onPointerDown = (event: PointerEvent): void => {
     this.markInteracted();
-    this.canvas.setPointerCapture(event.pointerId);
+    if (event.pointerType === 'mouse' && !this.pointerLocked) {
+      // First click captures the mouse; it does not also grab, so the
+      // player is never surprised by a grab they aimed with a cursor
+      // that is about to disappear. Right-click in cursor mode still
+      // pans (fallback if pointer lock is denied).
+      if (event.button === 0) {
+        this.requestPointerLock();
+        return;
+      }
+    }
+    if (!this.pointerLocked) {
+      this.canvas.setPointerCapture(event.pointerId);
+    }
     if (event.pointerType === 'pen' && event.button !== 0) return;
     const isTouch = event.pointerType === 'touch' || event.pointerType === 'pen';
 
@@ -177,6 +261,7 @@ export class Controls {
     if (this.pointers.size > 0) return;
 
     if (event.pointerType === 'mouse' && event.button === 2) {
+      if (this.pointerLocked) return; // mouse movement already pans
       this.pointers.set(event.pointerId, {
         id: event.pointerId, x: event.clientX, y: event.clientY,
         role: 'pan', pointerType: event.pointerType,
@@ -185,7 +270,8 @@ export class Controls {
     }
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
-    const { x, y } = this.ndc(event);
+    // Pointer-lock mode grabs whatever is under the crosshair.
+    const { x, y } = this.pointerLocked ? { x: 0, y: 0 } : this.ndc(event);
     const hit = this.callbacks.pick(x, y);
     if (hit && !this.grabbing) {
       this.grabPointerId = event.pointerId;
@@ -201,6 +287,7 @@ export class Controls {
       this.dragPlanePoint = { ...hit.point };
       this.desiredTarget = { ...hit.point };
       this.depthOffset = 0;
+      this.grabDistance = clamp(vLen(vSub(hit.point, this.position)), 0.5, 8);
       this.callbacks.onGrab(hit.segmentId, hit.point);
       this.callbacks.onHover(hit.segmentId);
     } else if (isTouch) {
@@ -213,6 +300,15 @@ export class Controls {
   };
 
   private onPointerMove = (event: PointerEvent): void => {
+    if (this.pointerLocked && event.pointerType === 'mouse') {
+      // Captured mouse: movement always pans, buttons or not. The grab
+      // target follows the crosshair in update().
+      this.pan(event.movementX, event.movementY);
+      if (!this.grabbing) {
+        this.callbacks.onHover(this.callbacks.pick(0, 0)?.segmentId ?? null);
+      }
+      return;
+    }
     const pointer = this.pointers.get(event.pointerId);
     if (!pointer) {
       if (event.pointerType === 'mouse') {
@@ -290,7 +386,9 @@ export class Controls {
     // deltaMode 1 is lines (Firefox), 2 is pages; normalize to pixels.
     const pixels =
       event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1);
-    if (this.grabbing) {
+    if (this.grabbing && this.pointerLocked) {
+      this.grabDistance = clamp(this.grabDistance - pixels * 0.0022, 0.5, 8);
+    } else if (this.grabbing) {
       this.adjustDepth(-pixels * 0.0022);
     } else {
       this.dolly(-pixels * 0.0022);
@@ -421,6 +519,13 @@ export class Controls {
     );
     this.clampCamera();
 
+    // Pointer-lock grab: target rides the crosshair ray, so panning
+    // up lifts the dummy, panning sideways swings it, WASD carries it.
+    if (this.grabbing && this.pointerLocked) {
+      this.desiredTarget = crosshairTarget(
+        this.position, this.yaw, this.pitch, this.grabDistance,
+      );
+    }
     // The dummy rate-limits the anchor per physics step; here we just
     // forward the desired target.
     if (this.grabbing && this.desiredTarget) {
