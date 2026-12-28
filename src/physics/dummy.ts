@@ -287,9 +287,30 @@ export class Dummy {
     this.groupFilter = null;
   }
 
+  /**
+   * Respawn by teleporting bodies to the standing pose. Rebuilding
+   * bodies/constraints per reset leaks retained JS heap (~28 KB/reset
+   * measured; embind wrapper finalization does not keep up), so bodies,
+   * shapes, and constraints are reused.
+   */
   reset(): void {
-    this.teardown();
-    this.build();
+    this.releaseGrab();
+    const { jolt, bodyInterface } = this.world;
+    for (const def of SEGMENTS) {
+      const record = this.bodies.get(def.id)!;
+      const com = segmentCom(def);
+      com.y += SPAWN_LIFT;
+      const spawnQuat = segmentSpawnQuat(def);
+      bodyInterface.SetPositionAndRotation(
+        record.body.GetID(),
+        new jolt.RVec3(com.x, com.y, com.z),
+        new jolt.Quat(spawnQuat.x, spawnQuat.y, spawnQuat.z, spawnQuat.w),
+        jolt.EActivation_Activate,
+      );
+      bodyInterface.SetLinearVelocity(record.body.GetID(), new jolt.Vec3(0, 0, 0));
+      bodyInterface.SetAngularVelocity(record.body.GetID(), new jolt.Vec3(0, 0, 0));
+    }
+    this.snapshot(true);
   }
 
   dispose(): void {

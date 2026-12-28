@@ -73,6 +73,20 @@
       A new version is ready — tap to reload
     </button>
 
+    <script>
+      // Boot watchdog: if the module bundle fails to load (stale cached
+      // HTML pointing at replaced assets, offline, old browser), say so
+      // instead of showing "Loading" forever. main.ts clears this timer
+      // by removing #loading once the game starts.
+      setTimeout(function () {
+        var loading = document.getElementById('loading');
+        if (loading) {
+          loading.textContent =
+            'Still loading… if this persists, check your connection and reload. ' +
+            'Ragdoll Dummy needs a modern browser with WebGL2 and WebAssembly.';
+        }
+      }, 15000);
+    </script>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

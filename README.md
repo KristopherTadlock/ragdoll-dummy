@@ -62,7 +62,9 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the full design.
 
 ## Development
 
-Requires Node `^22.12.0 || ^24.0.0` (see `engines` in `package.json`).
+Requires Node `^22.12.0 || ^24.0.0 || >=26.0.0` (see `engines` in `package.json`).
+Playing requires a modern browser with WebGL2 + WebAssembly (Safari 16.4+
+on iPad).
 
 ```sh
 npm install
@@ -73,7 +75,10 @@ npm run build      # typecheck + production build into dist/
 npm run preview    # serve the production build
 ```
 
-Pushing to `main` runs CI and deploys to GitHub Pages. Tagging `vX.Y.Z`
+One-time setup: enable GitHub Pages with source "GitHub Actions"
+(Settings → Pages) before the first deploy; the workflow token cannot
+create the Pages site itself. After that, pushing to `main` runs CI and
+deploys to GitHub Pages. Tagging `vX.Y.Z`
 publishes a GitHub Release with the same build as a zip plus a SHA-256
 checksum.
 

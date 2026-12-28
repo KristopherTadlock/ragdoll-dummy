@@ -70,8 +70,12 @@ export class Controls {
   constructor(canvas: HTMLCanvasElement, callbacks: ControlCallbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks;
-    const stored = Number(localStorage.getItem('ragdoll.sensitivity'));
-    if (stored > 0) this.sensitivity = clamp(stored, 0.3, 2.5);
+    try {
+      const stored = Number(localStorage.getItem('ragdoll.sensitivity'));
+      if (stored > 0) this.sensitivity = clamp(stored, 0.3, 2.5);
+    } catch {
+      // Storage blocked: keep default sensitivity, game still runs.
+    }
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
@@ -81,12 +85,18 @@ export class Controls {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', this.onBlur);
+    canvas.addEventListener('pointerleave', this.onPointerLeave);
+    canvas.addEventListener('lostpointercapture', this.onPointerUp);
   }
 
   setSensitivity(value: number): void {
     this.sensitivity = clamp(value, 0.3, 2.5);
-    localStorage.setItem('ragdoll.sensitivity', String(this.sensitivity));
+    try {
+      localStorage.setItem('ragdoll.sensitivity', String(this.sensitivity));
+    } catch {
+      // Non-fatal: sensitivity just won't persist.
+    }
   }
 
   get grabbing(): boolean {
@@ -123,9 +133,21 @@ export class Controls {
     };
   }
 
+  private onBlur = (): void => {
+    this.keys.clear();
+    this.releaseGrab();
+    this.pointers.clear();
+    this.callbacks.onHover(null);
+  };
+
+  private onPointerLeave = (): void => {
+    if (!this.grabbing) this.callbacks.onHover(null);
+  };
+
   private onPointerDown = (event: PointerEvent): void => {
     this.markInteracted();
     this.canvas.setPointerCapture(event.pointerId);
+    if (event.pointerType === 'pen' && event.button !== 0) return;
     const isTouch = event.pointerType === 'touch' || event.pointerType === 'pen';
 
     // Second finger while grabbing: depth control (only one).
@@ -265,10 +287,13 @@ export class Controls {
   private onWheel = (event: WheelEvent): void => {
     event.preventDefault();
     this.markInteracted();
+    // deltaMode 1 is lines (Firefox), 2 is pages; normalize to pixels.
+    const pixels =
+      event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1);
     if (this.grabbing) {
-      this.adjustDepth(-event.deltaY * 0.0022);
+      this.adjustDepth(-pixels * 0.0022);
     } else {
-      this.dolly(-event.deltaY * 0.0022);
+      this.dolly(-pixels * 0.0022);
     }
   };
 

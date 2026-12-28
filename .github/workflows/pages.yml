@@ -27,9 +27,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # NOTE: Pages must be enabled once by hand (Settings -> Pages ->
+      # Source: GitHub Actions). configure-pages enablement cannot do it
+      # with the default GITHUB_TOKEN.
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

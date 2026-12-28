@@ -186,7 +186,7 @@ export class GameScene {
       group.add(mesh);
 
       const wire = new THREE.Mesh(
-        mesh.geometry,
+        colliderGeometry(def),
         new THREE.MeshBasicMaterial({ wireframe: true, color: 0x224466, transparent: true, opacity: 0.5 }),
       );
       wire.position.copy(mesh.position);

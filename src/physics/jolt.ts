@@ -24,7 +24,10 @@ export type JoltConstraint = InstanceType<JoltModule['SixDOFConstraint']>;
 let cached: Promise<JoltModule> | null = null;
 
 export function loadJolt(): Promise<JoltModule> {
-  cached ??= initJolt();
+  cached ??= initJolt().catch((error: unknown) => {
+    cached = null; // allow retry after a transient load failure
+    throw error;
+  });
   return cached;
 }
 

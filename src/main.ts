@@ -101,6 +101,7 @@ async function main(): Promise<void> {
   let qualityLevel = 0;
   let qualityTimer = 0;
   let upgradeTimer = 0;
+  let qualityCeiling = 0; // never re-upgrade past a level that already failed
   let debugTimer = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -126,13 +127,14 @@ async function main(): Promise<void> {
       qualityTimer = 0;
       if (frameTimeEma > 21 && qualityLevel < 2) {
         qualityLevel++;
+        qualityCeiling = qualityLevel;
         scene.setQuality(qualityLevel);
         upgradeTimer = 0;
       }
     }
     // Upgrade needs sustained headroom; 16.7 ms is a healthy 60 Hz frame,
     // so the threshold sits just above it with a long timer as hysteresis.
-    if (qualityLevel > 0 && frameTimeEma < 17.2) {
+    if (qualityLevel > qualityCeiling && frameTimeEma < 17.2) {
       upgradeTimer += frameSeconds;
       if (upgradeTimer > 6) {
         upgradeTimer = 0;
