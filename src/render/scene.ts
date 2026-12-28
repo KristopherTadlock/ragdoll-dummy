@@ -133,6 +133,7 @@ export class GameScene {
     this.sun.shadow.camera.far = 20;
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
 
     // Empty flat ground: plain disc + faint grid so height/motion read.
     const ground = new THREE.Mesh(
@@ -173,6 +174,7 @@ export class GameScene {
       );
       wire.position.copy(mesh.position);
       wire.visible = false;
+      wire.raycast = () => {}; // picking uses the solid mesh only
       group.add(wire);
       this.wireframes.push(wire);
 
@@ -202,7 +204,7 @@ export class GameScene {
       );
       ball.position.set(local.x, local.y, local.z);
       ball.castShadow = true;
-      ball.userData.segmentId = joint.parent;
+      ball.userData.segmentId = joint.child;
       this.segmentGroups.get(joint.parent)!.add(ball);
     }
 
@@ -297,6 +299,10 @@ export class GameScene {
   }
 
   update(dummy: Dummy, alpha: number): void {
+    // Keep the shadow camera centered on the dummy wherever it is dragged.
+    const com = dummy.centerOfMass();
+    this.sun.position.set(com.x + 4, 7, com.z + 3);
+    this.sun.target.position.set(com.x, 0, com.z);
     for (const state of dummy.segments) {
       const group = this.segmentGroups.get(state.def.id)!;
       const pos = vLerp(state.prevPosition, state.position, alpha);

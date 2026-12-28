@@ -31,6 +31,7 @@ export interface ControlCallbacks {
   onReleaseGrab(): void;
   onHover(segmentId: SegmentId | null): void;
   onReset(): void;
+  onEscape(): void;
   onFirstInteraction(): void;
 }
 
@@ -61,7 +62,7 @@ export class Controls {
   private dragPlanePoint: Vec3 = vec();
   private dragPlaneNormal: Vec3 = vec(0, 0, 1);
   private desiredTarget: Vec3 | null = null;
-  private currentTarget: Vec3 | null = null;
+  private depthOffset = 0;
   private pinchDistance = 0;
   private interacted = false;
   stickVector: Vec3 = vec(); // x = strafe, z = forward, set by thumbstick
@@ -97,7 +98,11 @@ export class Controls {
     this.pointers.delete(this.grabPointerId);
     this.grabPointerId = null;
     this.desiredTarget = null;
-    this.currentTarget = null;
+    this.depthOffset = 0;
+    // A depth finger left behind becomes a pan finger, not an orphan.
+    for (const pointer of this.pointers.values()) {
+      if (pointer.role === 'depth') pointer.role = 'pan';
+    }
     this.callbacks.onReleaseGrab();
   }
 
@@ -123,8 +128,11 @@ export class Controls {
     this.canvas.setPointerCapture(event.pointerId);
     const isTouch = event.pointerType === 'touch' || event.pointerType === 'pen';
 
-    // Second finger while grabbing: depth control.
-    if (isTouch && this.grabbing && this.pointers.size >= 1) {
+    // Second finger while grabbing: depth control (only one).
+    if (
+      isTouch && this.grabbing &&
+      ![...this.pointers.values()].some((p) => p.role === 'depth')
+    ) {
       this.pointers.set(event.pointerId, {
         id: event.pointerId, x: event.clientX, y: event.clientY,
         role: 'depth', pointerType: event.pointerType,
@@ -170,7 +178,7 @@ export class Controls {
       this.dragPlaneNormal = vLen(horizontal) > 0.01 ? horizontal : vec(0, 0, 1);
       this.dragPlanePoint = { ...hit.point };
       this.desiredTarget = { ...hit.point };
-      this.currentTarget = { ...hit.point };
+      this.depthOffset = 0;
       this.callbacks.onGrab(hit.segmentId, hit.point);
       this.callbacks.onHover(hit.segmentId);
     } else if (isTouch) {
@@ -227,12 +235,21 @@ export class Controls {
 
   private onPointerUp = (event: PointerEvent): void => {
     const pointer = this.pointers.get(event.pointerId);
-    this.pointers.delete(event.pointerId);
     if (!pointer) return;
+    // Mouse buttons share one pointerId: releasing the other button must
+    // not end an active grab/pan while its own button is still held.
+    if (event.pointerType === 'mouse') {
+      if (pointer.role === 'grab' && (event.buttons & 1) !== 0) return;
+      if (pointer.role === 'pan' && (event.buttons & 2) !== 0) return;
+    }
+    this.pointers.delete(event.pointerId);
     if (pointer.role === 'grab') {
       this.grabPointerId = null;
       this.desiredTarget = null;
-      this.currentTarget = null;
+      this.depthOffset = 0;
+      for (const remaining of this.pointers.values()) {
+        if (remaining.role === 'depth') remaining.role = 'pan';
+      }
       this.callbacks.onReleaseGrab();
       this.callbacks.onHover(null);
     }
@@ -271,10 +288,21 @@ export class Controls {
 
   private adjustDepth(delta: number): void {
     if (!this.desiredTarget) return;
-    const { forward } = this.callbacks.cameraBasis();
-    const move = vScale(forward, clamp(delta, -0.5, 0.5));
+    // Move along the drag plane's horizontal normal: moving along the
+    // pitched camera forward would be partly discarded by the next
+    // ray/plane intersection. Total offset is clamped, not just per-event.
+    const nextOffset = clamp(this.depthOffset + delta, -2.5, 2.5);
+    const applied = nextOffset - this.depthOffset;
+    this.depthOffset = nextOffset;
+    const move = vScale(this.dragPlaneNormal, applied);
     this.dragPlanePoint = vAdd(this.dragPlanePoint, move);
     this.desiredTarget = vAdd(this.desiredTarget, move);
+    this.desiredTarget.y = clamp(this.desiredTarget.y, 0.03, 4.5);
+    const horizontal = Math.hypot(this.desiredTarget.x, this.desiredTarget.z);
+    if (horizontal > 8) {
+      this.desiredTarget.x *= 8 / horizontal;
+      this.desiredTarget.z *= 8 / horizontal;
+    }
   }
 
   private dragPlaneTarget(ndcX: number, ndcY: number): Vec3 | null {
@@ -305,7 +333,13 @@ export class Controls {
   // ------------------------------------------------------------- keyboard
 
   private onKeyDown = (event: KeyboardEvent): void => {
-    if (event.code === 'Space') event.preventDefault();
+    const target = event.target as HTMLElement | null;
+    const inFormControl =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLButtonElement ||
+      target instanceof HTMLTextAreaElement;
+    if (event.code === 'Space' && !inFormControl) event.preventDefault();
+    if (inFormControl && event.code !== 'Escape') return;
     if (event.repeat) return;
     this.markInteracted();
     if (event.code === 'KeyR') {
@@ -315,6 +349,7 @@ export class Controls {
     }
     if (event.code === 'Escape') {
       this.releaseGrab();
+      this.callbacks.onEscape();
       return;
     }
     this.keys.add(event.code);
@@ -354,17 +389,10 @@ export class Controls {
     );
     this.clampCamera();
 
-    // Smooth the grab target with a speed limit so a fast flick stretches
-    // the spring instead of teleporting the anchor.
-    if (this.grabbing && this.desiredTarget && this.currentTarget) {
-      const delta = vSub(this.desiredTarget, this.currentTarget);
-      const distance = vLen(delta);
-      const maxStep = 7 * dt;
-      this.currentTarget =
-        distance <= maxStep
-          ? { ...this.desiredTarget }
-          : vAdd(this.currentTarget, vScale(delta, maxStep / distance));
-      this.callbacks.onGrabTarget(this.currentTarget);
+    // The dummy rate-limits the anchor per physics step; here we just
+    // forward the desired target.
+    if (this.grabbing && this.desiredTarget) {
+      this.callbacks.onGrabTarget(this.desiredTarget);
     }
   }
 }

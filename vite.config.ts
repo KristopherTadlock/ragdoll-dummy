@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import pkg from './package.json' with { type: 'json' };
 
@@ -26,6 +27,18 @@ function serviceWorkerPlugin(): Plugin {
         mix(name);
         mix(item.type === 'chunk' ? item.code : String(item.source));
       }
+      // index.html and public/ files are not bundle items; hash them too
+      // or a deploy changing only those would serve stale cache forever.
+      for (const file of [
+        './index.html',
+        './public/manifest.webmanifest',
+        './public/icons/icon-192.png',
+        './public/icons/icon-512.png',
+        './public/icons/apple-touch-icon.png',
+      ]) {
+        mix(file);
+        mix(readFileSync(new URL(file, import.meta.url), 'latin1'));
+      }
       const cacheName = `ragdoll-dummy-${hash.toString(16).padStart(16, '0')}`;
       const precache = [
         './',
@@ -49,7 +62,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('ragdoll-dummy-') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

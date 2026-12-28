@@ -80,6 +80,7 @@ export class Dummy {
     segmentId: SegmentId;
     localPoint: Vec3;
     target: Vec3;
+    anchorPosition: Vec3;
     anchorBody: JoltBody;
     constraint: JoltConstraint;
   } | null = null;
@@ -89,7 +90,18 @@ export class Dummy {
    * stable where an explicit PD force on a 0.4 kg hand at 120 Hz does
    * not (verified: explicit PD oscillated to >20 m/s in the lift test).
    */
-  readonly grabSpring = { frequency: 20, damping: 1 };
+  readonly grabSpring = { damping: 1 };
+
+  /**
+   * Spring frequency for a segment mass, targeting ~20 kN/m stiffness:
+   * a fixed 20 Hz on the 23.5 kg chest would be ~370 kN/m, while the
+   * same stiffness on a 0.4 kg hand needs ~22 Hz. Stretch under the
+   * dummy's full weight is then ~4 cm regardless of what you grab.
+   */
+  private grabFrequency(mass: number): number {
+    const frequency = Math.sqrt(20000 / mass) / (2 * Math.PI);
+    return Math.max(3, Math.min(30, frequency));
+  }
 
   constructor(world: PhysicsWorld) {
     this.world = world;
@@ -221,25 +233,25 @@ export class Dummy {
     settings.MakeFixedAxis(jolt.SixDOFConstraintSettings_EAxis_TranslationX);
     settings.MakeFixedAxis(jolt.SixDOFConstraintSettings_EAxis_TranslationY);
     settings.MakeFixedAxis(jolt.SixDOFConstraintSettings_EAxis_TranslationZ);
-    settings.SetLimitedAxis(
-      jolt.SixDOFConstraintSettings_EAxis_RotationX,
-      rad(joint.limitsDeg.twist[0]), rad(joint.limitsDeg.twist[1]),
-    );
-    settings.SetLimitedAxis(
-      jolt.SixDOFConstraintSettings_EAxis_RotationY,
-      rad(joint.limitsDeg.flex[0]), rad(joint.limitsDeg.flex[1]),
-    );
-    settings.SetLimitedAxis(
-      jolt.SixDOFConstraintSettings_EAxis_RotationZ,
-      rad(joint.limitsDeg.lateral[0]), rad(joint.limitsDeg.lateral[1]),
-    );
-
-    for (const axis of [AXIS.rotationX, AXIS.rotationY, AXIS.rotationZ]) {
-      settings.set_mMaxFriction(axis, joint.frictionTorque);
-      const spring = settings.get_mLimitsSpringSettings(axis);
-      spring.mMode = jolt.ESpringMode_FrequencyAndDamping;
-      spring.mFrequency = 12;
-      spring.mDamping = 1;
+    const rotationAxes = [
+      { axis: jolt.SixDOFConstraintSettings_EAxis_RotationX, index: AXIS.rotationX, limits: joint.limitsDeg.twist },
+      { axis: jolt.SixDOFConstraintSettings_EAxis_RotationY, index: AXIS.rotationY, limits: joint.limitsDeg.flex },
+      { axis: jolt.SixDOFConstraintSettings_EAxis_RotationZ, index: AXIS.rotationZ, limits: joint.limitsDeg.lateral },
+    ];
+    for (const { axis, index, limits } of rotationAxes) {
+      settings.set_mMaxFriction(index, joint.frictionTorque);
+      if (limits[0] === 0 && limits[1] === 0) {
+        // Truly locked (knee/elbow lateral, wrist twist): a fixed axis
+        // deflects far less than a zero-width spring limit.
+        settings.MakeFixedAxis(axis);
+      } else {
+        settings.SetLimitedAxis(axis, rad(limits[0]), rad(limits[1]));
+        const spring = settings.get_mLimitsSpringSettings(index);
+        spring.mMode = jolt.ESpringMode_FrequencyAndDamping;
+        spring.mFrequency = 25;
+        spring.mDamping = 1;
+        settings.set_mLimitsSpringSettings(index, spring);
+      }
     }
 
     const constraint = jolt.castObject(
@@ -334,7 +346,11 @@ export class Dummy {
 
   allFinite(): boolean {
     return this.segments.every(
-      (s) => vIsFinite(s.position) && vIsFinite(s.linearVelocity),
+      (s) =>
+        vIsFinite(s.position) &&
+        vIsFinite(s.linearVelocity) &&
+        vIsFinite(s.angularVelocity) &&
+        Number.isFinite(s.rotation.x + s.rotation.y + s.rotation.z + s.rotation.w),
     );
   }
 
@@ -418,8 +434,9 @@ export class Dummy {
       settings.SetLimitedAxis(axis, 0, 0);
       const spring = settings.get_mLimitsSpringSettings(axis);
       spring.mMode = jolt.ESpringMode_FrequencyAndDamping;
-      spring.mFrequency = this.grabSpring.frequency;
+      spring.mFrequency = this.grabFrequency(state.def.mass);
       spring.mDamping = this.grabSpring.damping;
+      settings.set_mLimitsSpringSettings(axis, spring);
     }
     const constraint = jolt.castObject(
       settings.Create(anchorBody, this.bodies.get(segmentId)!.body),
@@ -428,7 +445,7 @@ export class Dummy {
     constraint.SetConstraintPriority(1);
     system.AddConstraint(constraint);
 
-    this.grabState = { segmentId, localPoint, target: worldPoint, anchorBody, constraint };
+    this.grabState = { segmentId, localPoint, target: worldPoint, anchorPosition: worldPoint, anchorBody, constraint };
     this.wakeAll();
   }
 
@@ -474,7 +491,16 @@ export class Dummy {
   private moveGrabAnchor(dt: number): void {
     if (!this.grabState) return;
     const { jolt, bodyInterface } = this.world;
-    const target = this.grabState.target;
+    // Rate-limit the anchor per physics step, not per rendered frame, so
+    // grab/throw dynamics are identical at 30/60/120 Hz displays.
+    const delta = vSub(this.grabState.target, this.grabState.anchorPosition);
+    const distance = vLen(delta);
+    const maxStep = 7 * dt;
+    this.grabState.anchorPosition =
+      distance <= maxStep
+        ? { ...this.grabState.target }
+        : vAdd(this.grabState.anchorPosition, vScale(delta, maxStep / distance));
+    const target = this.grabState.anchorPosition;
     bodyInterface.MoveKinematic(
       this.grabState.anchorBody.GetID(),
       new jolt.RVec3(target.x, target.y, target.z),

@@ -9,17 +9,20 @@ export function registerServiceWorker(onUpdateReady: () => void): void {
   // Dev server has no generated sw.js; only register in production builds.
   if (!import.meta.env.PROD) return;
 
+  // Only reload for an update takeover, not the first install's claim.
+  const hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
+    if (!hadController || reloading) return;
     reloading = true;
     window.location.reload();
   });
 
-  window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('./sw.js', { scope: './' })
-      .then((registration) => {
+  // Register immediately: this is called after awaiting WASM init, by
+  // which time the window load event may already have fired.
+  navigator.serviceWorker
+    .register('./sw.js', { scope: './' })
+    .then((registration) => {
         if (registration.waiting && navigator.serviceWorker.controller) {
           onUpdateReady();
         }
@@ -35,10 +38,9 @@ export function registerServiceWorker(onUpdateReady: () => void): void {
         // Check for a new deploy periodically while the page stays open.
         window.setInterval(() => void registration.update(), 60 * 60 * 1000);
       })
-      .catch((error: unknown) => {
-        console.warn('Service worker registration failed:', error);
-      });
-  });
+    .catch((error: unknown) => {
+      console.warn('Service worker registration failed:', error);
+    });
 }
 
 export async function applyServiceWorkerUpdate(): Promise<void> {

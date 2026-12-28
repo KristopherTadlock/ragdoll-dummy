@@ -24,6 +24,18 @@ async function main(): Promise<void> {
   const loading = element('loading');
   element('version').textContent = `v${__BUILD_VERSION__}`;
   const debug = new URLSearchParams(window.location.search).has('debug');
+  const hint = element('hint');
+
+  const updateToast = element<HTMLButtonElement>('update-toast');
+  registerServiceWorker(() => {
+    updateToast.hidden = false;
+  });
+  updateToast.addEventListener('click', () => {
+    void applyServiceWorkerUpdate();
+  });
+  if (window.matchMedia('(pointer: coarse)').matches) {
+    hint.textContent = 'Drag a limb to lift the dummy. Drag empty space to look around.';
+  }
 
   const jolt = await loadJolt();
   const world = createWorld(jolt);
@@ -32,7 +44,6 @@ async function main(): Promise<void> {
   scene.setQuality(0);
   scene.setDebugWireframes(debug);
 
-  const hint = element('hint');
   const help = element('help');
   const helpToggle = element<HTMLButtonElement>('help-toggle');
   const debugOverlay = element('debug');
@@ -55,6 +66,10 @@ async function main(): Promise<void> {
       if (!controls.grabbing) scene.setHighlight(segmentId);
     },
     onReset: () => dummy.reset(),
+    onEscape: () => {
+      help.hidden = true;
+      helpToggle.setAttribute('aria-expanded', 'false');
+    },
     onFirstInteraction: () => hint.classList.add('faded'),
   });
   window.setTimeout(() => hint.classList.add('faded'), 12000);
@@ -73,15 +88,7 @@ async function main(): Promise<void> {
     controls.setSensitivity(Number(sensitivity.value));
   });
 
-  const updateToast = element<HTMLButtonElement>('update-toast');
-  registerServiceWorker(() => {
-    updateToast.hidden = false;
-  });
-  updateToast.addEventListener('click', () => {
-    void applyServiceWorkerUpdate();
-  });
-
-  setupThumbstick(controls);
+  setupThumbstick(controls, () => hint.classList.add('faded'));
   window.addEventListener('resize', () => scene.resize());
   window.addEventListener('orientationchange', () => scene.resize());
 
@@ -93,6 +100,7 @@ async function main(): Promise<void> {
   let frameTimeEma = 16;
   let qualityLevel = 0;
   let qualityTimer = 0;
+  let upgradeTimer = 0;
   let debugTimer = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -119,10 +127,20 @@ async function main(): Promise<void> {
       if (frameTimeEma > 21 && qualityLevel < 2) {
         qualityLevel++;
         scene.setQuality(qualityLevel);
-      } else if (frameTimeEma < 12 && qualityLevel > 0) {
+        upgradeTimer = 0;
+      }
+    }
+    // Upgrade needs sustained headroom; 16.7 ms is a healthy 60 Hz frame,
+    // so the threshold sits just above it with a long timer as hysteresis.
+    if (qualityLevel > 0 && frameTimeEma < 17.2) {
+      upgradeTimer += frameSeconds;
+      if (upgradeTimer > 6) {
+        upgradeTimer = 0;
         qualityLevel--;
         scene.setQuality(qualityLevel);
       }
+    } else {
+      upgradeTimer = 0;
     }
 
     controls.update(frameSeconds);
@@ -162,7 +180,7 @@ async function main(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
-function setupThumbstick(controls: Controls): void {
+function setupThumbstick(controls: Controls, onFirstUse: () => void): void {
   const stick = element('thumbstick');
   const knob = element('thumbstick-knob');
   let activePointer: number | null = null;
@@ -181,13 +199,16 @@ function setupThumbstick(controls: Controls): void {
     knob.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`;
     controls.stickVector = vec(dx, 0, -dy);
   };
-  const end = (): void => {
+  const end = (event: PointerEvent): void => {
+    if (event.pointerId !== activePointer) return;
     activePointer = null;
     knob.style.transform = 'translate(-50%, -50%)';
     controls.stickVector = vec();
   };
 
   stick.addEventListener('pointerdown', (event) => {
+    if (activePointer !== null) return;
+    onFirstUse();
     activePointer = event.pointerId;
     stick.setPointerCapture(event.pointerId);
     update(event);

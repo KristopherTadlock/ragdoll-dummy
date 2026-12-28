@@ -117,6 +117,9 @@ export const qSlerp = (a: Quat, b: Quat, t: number): Quat => {
  * axis plus swing. Returns angles in radians: twist, and the swing
  * rotation-vector components about Y (flexion) and Z (lateral).
  * q = qSwing * qTwist, matching Jolt's SixDOF swing-twist decomposition.
+ * Note: for combined swing the flex/lateral split is the swing rotation
+ * vector's components, an approximation of Jolt's pyramid-limit axes;
+ * exact for pure-axis rotations.
  */
 export function swingTwistAngles(qIn: Quat): { twist: number; flex: number; lateral: number } {
   const q = qNorm(qIn);

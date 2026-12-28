@@ -30,10 +30,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            "ragdoll-dummy-${GITHUB_REF_NAME}.zip" \
-            "ragdoll-dummy-${GITHUB_REF_NAME}.zip.sha256" \
-            --title "Ragdoll Dummy ${GITHUB_REF_NAME}" \
-            --notes "Play in the browser (desktop or iPad): https://kristophertadlock.github.io/ragdoll-dummy/
-
-          The zip is the same static build that GitHub Pages serves; unzip it behind any static file server to run it yourself."
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              "ragdoll-dummy-${GITHUB_REF_NAME}.zip" \
+              "ragdoll-dummy-${GITHUB_REF_NAME}.zip.sha256" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "ragdoll-dummy-${GITHUB_REF_NAME}.zip" \
+              "ragdoll-dummy-${GITHUB_REF_NAME}.zip.sha256" \
+              --title "Ragdoll Dummy ${GITHUB_REF_NAME}" \
+              --notes "Play in the browser (desktop or iPad): https://kristophertadlock.github.io/ragdoll-dummy/ The zip is the same static build that GitHub Pages serves; unzip it behind any static file server to run it yourself."
+          fi

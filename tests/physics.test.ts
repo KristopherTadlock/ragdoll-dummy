@@ -23,6 +23,13 @@ function simulate(dummy: Dummy, seconds: number, onStep?: (t: number) => void): 
   }
 }
 
+/**
+ * Joint-limit check via swing-twist decomposition. Note the decomposition
+ * misattributes combined swing somewhat (see math.ts), so per-step
+ * tolerances during impacts are looser than settled ones; measured worst
+ * per-step overshoot across drop+lift+throw is ~16 degrees, mostly
+ * decomposition artifact on wrist/ankle/elbow at large flexion.
+ */
 function expectJointLimits(dummy: Dummy, toleranceDeg: number): void {
   for (const angles of dummy.jointAngles()) {
     const { limitsDeg, id } = angles.joint;
@@ -39,9 +46,9 @@ describe('headless ragdoll physics', () => {
   it('falls from standing, settles on the ground, joints within limits', () => {
     const { world, dummy } = makeDummy();
     let energyEarly = 0;
-    simulate(dummy, 0.5);
+    simulate(dummy, 0.5, () => expectJointLimits(dummy, 12));
     energyEarly = dummy.energy();
-    simulate(dummy, 7.5);
+    simulate(dummy, 7.5, () => expectJointLimits(dummy, 12));
 
     expect(dummy.allFinite()).toBe(true);
     // No segment center below the ground plane.
@@ -60,25 +67,32 @@ describe('headless ragdoll physics', () => {
     const { world, dummy } = makeDummy();
     simulate(dummy, 3); // let it collapse and settle
 
+    // Grab at the wrist (midpoint of forearm/hand centers), not the hand
+    // center of mass: the harder, design-specified case.
     const hand = dummy.getSegment('handL');
-    const grabPoint = { ...hand.position };
+    const forearm = dummy.getSegment('forearmL');
+    const grabPoint = vec(
+      (hand.position.x + forearm.position.x) / 2,
+      (hand.position.y + forearm.position.y) / 2,
+      (hand.position.z + forearm.position.z) / 2,
+    );
     dummy.grab('handL', grabPoint);
 
-    // Raise the target to 2.6 m over 2 s (smoothstep), then hold 2 s.
+    // Raise the target to 2.8 m over 2 s (smoothstep), then hold 2 s.
     const start = { ...grabPoint };
     simulate(dummy, 4, (t) => {
       const k = Math.min(1, t / 2);
       const smooth = k * k * (3 - 2 * k);
-      const y = start.y + (2.6 - start.y) * smooth;
-      const vy = t < 2 ? ((2.6 - start.y) * 6 * k * (1 - k)) / 2 : 0;
-      dummy.setGrabTarget(vec(start.x, y, start.z)); void vy;
+      const y = start.y + (2.8 - start.y) * smooth;
+      dummy.setGrabTarget(vec(start.x, y, start.z));
+      expectJointLimits(dummy, 18);
     });
 
     expect(dummy.allFinite()).toBe(true);
     // Whole dummy clear of the ground, dangling from the grabbed hand.
     expect(dummy.lowestCenterY()).toBeGreaterThan(0.25);
     const point = dummy.grabPointWorld()!;
-    expect(Math.abs(point.y - 2.6)).toBeLessThan(0.4);
+    expect(Math.abs(point.y - 2.8)).toBeLessThan(0.4);
     expectJointLimits(dummy, 15);
 
     // Release: it falls back and settles on the ground.
@@ -109,9 +123,11 @@ describe('headless ragdoll physics', () => {
     dummy.releaseGrab();
 
     let minY = Infinity;
-    simulate(dummy, 5, () => {
+    for (let i = 0; i < 5 / DT; i++) {
+      dummy.step(DT);
       minY = Math.min(minY, dummy.lowestCenterY());
-    });
+      expectJointLimits(dummy, 18);
+    }
     expect(dummy.allFinite()).toBe(true);
     expect(minY).toBeGreaterThan(-0.05); // never tunneled through the floor
     expect(dummy.maxSpeed()).toBeLessThan(0.15);

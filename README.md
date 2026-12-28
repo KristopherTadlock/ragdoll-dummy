@@ -52,9 +52,9 @@ collider wireframes.
   segment masses from the Dempster/Winter biomechanics table, joint limits
   from normal adult range-of-motion values. Physics bodies, colliders, and
   the wooden meshes are all built from that table.
-- Grabbing is a force-capped PD spring at the exact point you clicked —
-  the limb is never teleported or made kinematic, so lifting by one wrist
-  dangles the full 70 kg from that arm.
+- Grabbing ties the exact point you clicked to a moving anchor with a
+  springy constraint — the limb is never teleported or made kinematic,
+  so lifting by one wrist dangles the full 70 kg from that arm.
 - Fixed 120 Hz physics timestep with render interpolation; CCD
   (linear-cast) on every dummy body so thrown limbs don't tunnel.
 

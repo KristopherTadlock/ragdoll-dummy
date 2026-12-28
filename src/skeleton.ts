@@ -241,15 +241,16 @@ export const JOINTS: JointDef[] = [
   joint('kneeL', 'Knee L', 'thighL', 'shankL', vec(0.1, 0.52, 0),
     { twist: [0, 0], flex: [0, 135], lateral: [0, 0] }, 1, vec(1, 0, 0)),
   // Ankle flex: positive is dorsiflexion, negative plantarflexion.
-  // Lateral: positive is inversion on the left, eversion on the right.
+  // Twist about the foot's long axis is inversion/eversion (positive is
+  // eversion on the left, inversion on the right); lateral yaw is small.
   joint('ankleL', 'Ankle L', 'shankL', 'footL', vec(0.1, 0.09, -0.01),
-    { twist: [0, 0], flex: [-45, 18], lateral: [-15, 35] }, 0.4, vec(-1, 0, 0)),
+    { twist: [-35, 15], flex: [-45, 18], lateral: [-5, 5] }, 0.4, vec(-1, 0, 0)),
   joint('hipR', 'Hip R', 'pelvis', 'thighR', vec(-0.1, 0.95, 0),
     { twist: [-40, 40], flex: [-25, 115], lateral: [-25, 40] }, 2.5),
   joint('kneeR', 'Knee R', 'thighR', 'shankR', vec(-0.1, 0.52, 0),
     { twist: [0, 0], flex: [0, 135], lateral: [0, 0] }, 1, vec(1, 0, 0)),
   joint('ankleR', 'Ankle R', 'shankR', 'footR', vec(-0.1, 0.09, -0.01),
-    { twist: [0, 0], flex: [-45, 18], lateral: [-35, 15] }, 0.4, vec(-1, 0, 0)),
+    { twist: [-15, 35], flex: [-45, 18], lateral: [-5, 5] }, 0.4, vec(-1, 0, 0)),
 ];
 
 /** Segment index pairs that must not self-collide (joint-adjacent). */
