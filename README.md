@@ -20,14 +20,15 @@ as a zip if you want to serve it yourself.
 
 | Input | Action |
 | --- | --- |
-| Left-drag a limb | Grab it; drag to lift/move, release to drop or throw |
-| Mouse wheel while grabbing | Push/pull the grab point (depth) |
-| Right-drag | Pan camera (look around) |
+| Click | Capture the mouse (pointer lock) |
+| Mouse | Pan camera (look around) |
+| Hold left-click on a limb | Grab it; look up to lift, release to drop or throw |
+| Mouse wheel while grabbing | Push/pull the dummy |
 | W A S D | Move |
 | Q / E (or Ctrl / Space) | Move down / up |
 | Shift | Move faster |
 | R | Reset the dummy (respawns standing, then collapses) |
-| Esc | Release grab / close help |
+| Esc | Release the mouse |
 
 ### iPad (touch)
 

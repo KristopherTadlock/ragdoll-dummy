@@ -241,13 +241,15 @@ those from fighting. This is the main open UX decision (Section 11).
 
 - **WASD** move relative to facing, **Q/E** or **Space/Ctrl** down/up,
   **Shift** faster. Movement is a free camera, no collision with the dummy.
-- **Right-mouse hold + drag** pans the camera (yaw/pitch).
-- **Left-mouse hold on a limb** grabs it; drag to lift/move, wheel for
-  depth, release to drop/throw.
-- **R** reset dummy. **Esc** releases grab / closes help.
-- Optional later: pointer-lock look mode with center-crosshair grabbing,
-  toggled with Tab, for players who want true FPS feel. Not in v1 unless
-  right-drag pan feels bad in testing.
+- **Click** captures the mouse (pointer lock); mouse movement pans the
+  camera (yaw/pitch). **Esc** releases the mouse.
+- **Hold left-click** grabs the limb under the crosshair; the grab target
+  rides the crosshair ray, so looking up lifts the dummy, wheel pushes/
+  pulls it, release drops/throws.
+- **R** reset dummy.
+- Revised 2026-12-28 after first play: the original right-drag-pan +
+  cursor-grab scheme did not hold the mouse, so pointer lock became the
+  primary desktop scheme (the Section 11 alternative).
 
 ### iPad (touch)
 
