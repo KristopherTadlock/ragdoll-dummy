@@ -109,6 +109,7 @@ async function main(): Promise<void> {
     onReset: () => {
       dummy.reset();
       wall.reset();
+      controls.resetCamera();
       pendingImpact = null;
     },
     onEscape: () => {
@@ -128,6 +129,7 @@ async function main(): Promise<void> {
     controls.releaseGrab();
     dummy.reset();
     wall.reset();
+    controls.resetCamera();
     pendingImpact = null;
   });
   helpToggle.addEventListener('click', () => {
