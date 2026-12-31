@@ -4,10 +4,13 @@
  *
  * Desktop: click captures the mouse (pointer lock); mouse movement pans,
  * WASD/QE move, hold left button to grab the limb under the crosshair,
- * wheel adjusts grab distance, Esc releases the mouse. Touch: finger on a limb grabs, finger on
- * empty space pans, second finger adjusts grab depth, pinch dollies,
- * virtual thumbstick moves. Multi-touch tracked per pointer ID; one
- * grab at a time.
+ * wheel adjusts grab distance, Esc releases the mouse. Near the brick
+ * wall the sledgehammer is equipped: left-click with the crosshair on
+ * the wall (and no limb nearer) swings instead of grabbing. Touch:
+ * finger on a limb grabs, finger on empty space pans, a quick tap on
+ * the wall while near it swings (dragging from the wall still pans),
+ * second finger adjusts grab depth, pinch dollies, virtual thumbstick
+ * moves. Multi-touch tracked per pointer ID; one grab at a time.
  */
 
 import {
@@ -21,10 +24,20 @@ import {
   vec,
 } from '../math';
 import type { SegmentId } from '../skeleton';
-import type { PickResult } from '../render/scene';
+import type { PickResult, WallPickResult } from '../render/scene';
 
 export interface ControlCallbacks {
   pick(ndcX: number, ndcY: number): PickResult | null;
+  pickWall(ndcX: number, ndcY: number): WallPickResult | null;
+  /** True when the player is near enough to the wall to hold the hammer. */
+  hammerEquipped(): boolean;
+  /**
+   * Attempt a hammer swing at a wall point; false if on cooldown/out of
+   * reach. reAim=true (desktop crosshair) re-picks the wall at impact
+   * time, so turning away mid-swing whiffs; touch taps hit the tapped
+   * point.
+   */
+  onSwing(point: Vec3, reAim: boolean): boolean;
   rayThrough(ndcX: number, ndcY: number): { origin: Vec3; direction: Vec3 };
   cameraBasis(): { forward: Vec3; right: Vec3 };
   onGrab(segmentId: SegmentId, point: Vec3): void;
@@ -64,7 +77,7 @@ export function crosshairTarget(
   return point;
 }
 
-type PointerRole = 'grab' | 'pan' | 'depth' | 'pinch';
+type PointerRole = 'grab' | 'pan' | 'depth' | 'pinch' | 'wallTap';
 
 interface TrackedPointer {
   id: number;
@@ -72,7 +85,16 @@ interface TrackedPointer {
   y: number;
   role: PointerRole;
   pointerType: string;
+  /** wallTap bookkeeping: where/when the finger landed, and on what. */
+  startX?: number;
+  startY?: number;
+  startTime?: number;
+  wallPoint?: Vec3;
 }
+
+/** Touch tap-vs-drag: release within this time/distance counts as a tap. */
+const TAP_MAX_MS = 350;
+const TAP_MAX_PX = 14;
 
 const clamp = (v: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, v));
@@ -273,6 +295,34 @@ export class Controls {
     // Pointer-lock mode grabs whatever is under the crosshair.
     const { x, y } = this.pointerLocked ? { x: 0, y: 0 } : this.ndc(event);
     const hit = this.callbacks.pick(x, y);
+    // Hammer precedence: equipped + wall under the crosshair/finger and
+    // no limb nearer than the wall. A limb in front of the wall still
+    // grabs, so the dummy stays grabbable while standing at the wall.
+    const wallHit = this.callbacks.hammerEquipped()
+      ? this.callbacks.pickWall(x, y)
+      : null;
+    const wallNearer =
+      wallHit !== null &&
+      (hit === null ||
+        vLen(vSub(wallHit.point, this.position)) <
+          vLen(vSub(hit.point, this.position)) - 0.05);
+    if (wallHit && wallNearer && !this.grabbing) {
+      if (isTouch) {
+        // Tap vs drag is decided on release/movement: a quick tap
+        // swings, dragging from the wall pans like empty space.
+        this.pointers.set(event.pointerId, {
+          id: event.pointerId, x: event.clientX, y: event.clientY,
+          role: 'wallTap', pointerType: event.pointerType,
+          startX: event.clientX, startY: event.clientY,
+          startTime: performance.now(), wallPoint: wallHit.point,
+        });
+      } else {
+        // Desktop click swings immediately; holding does not repeat
+        // (cooldown in the swing handler, one swing per click).
+        this.callbacks.onSwing(wallHit.point, true);
+      }
+      return;
+    }
     if (hit && !this.grabbing) {
       this.grabPointerId = event.pointerId;
       this.pointers.set(event.pointerId, {
@@ -323,6 +373,18 @@ export class Controls {
     pointer.y = event.clientY;
 
     switch (pointer.role) {
+      case 'wallTap': {
+        // Dragging from the wall is a pan, not a swing.
+        const moved = Math.hypot(
+          pointer.x - (pointer.startX ?? pointer.x),
+          pointer.y - (pointer.startY ?? pointer.y),
+        );
+        if (moved > TAP_MAX_PX) {
+          pointer.role = 'pan';
+          this.pan(dx, dy);
+        }
+        break;
+      }
       case 'pan':
         this.pan(dx, dy);
         break;
@@ -361,6 +423,18 @@ export class Controls {
       if (pointer.role === 'pan' && (event.buttons & 2) !== 0) return;
     }
     this.pointers.delete(event.pointerId);
+    if (pointer.role === 'wallTap') {
+      const quick =
+        performance.now() - (pointer.startTime ?? 0) <= TAP_MAX_MS;
+      const still =
+        Math.hypot(
+          event.clientX - (pointer.startX ?? event.clientX),
+          event.clientY - (pointer.startY ?? event.clientY),
+        ) <= TAP_MAX_PX;
+      if (quick && still && pointer.wallPoint && event.type === 'pointerup') {
+        this.callbacks.onSwing(pointer.wallPoint, false);
+      }
+    }
     if (pointer.role === 'grab') {
       this.grabPointerId = null;
       this.desiredTarget = null;

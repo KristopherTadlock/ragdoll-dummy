@@ -6,10 +6,17 @@
 import './style.css';
 import { createWorld, loadJolt } from './physics/jolt';
 import { Dummy } from './physics/dummy';
-import { GameScene } from './render/scene';
+import {
+  BrickWall,
+  HAMMER_EQUIP_RANGE,
+  HAMMER_SWING_RANGE,
+  distanceToWallFace,
+} from './physics/wall';
+import { GameScene, SWING_DURATION, SWING_IMPACT_TIME } from './render/scene';
 import { Controls } from './input/controls';
+import { playThud, primeThudAudio } from './audio/thud';
 import { applyServiceWorkerUpdate, registerServiceWorker } from './pwa/register';
-import { vec } from './math';
+import { type Vec3, vec, vLen, vSub } from './math';
 
 const PHYSICS_DT = 1 / 120;
 const MAX_FRAME_TIME = 0.1;
@@ -44,17 +51,47 @@ async function main(): Promise<void> {
   const jolt = await loadJolt();
   const world = createWorld(jolt);
   const dummy = new Dummy(world);
+  const wall = new BrickWall(world);
   const scene = new GameScene(element('app'));
+  scene.attachWall(wall);
   scene.setQuality(0);
   scene.setDebugWireframes(debug);
+
+  // Sledgehammer state: equipped near the wall, one swing per click/tap
+  // with a cooldown, damage applied at the animation's impact moment.
+  let swingCooldown = 0;
+  let pendingImpact: { timer: number; point: Vec3; reAim: boolean } | null = null;
+  let cameraShake = 0;
+  let wallHintShown = false;
+  let equippedState = false; // hysteresis so the hammer doesn't flicker at range edge
 
   const help = element('help');
   const helpToggle = element<HTMLButtonElement>('help-toggle');
   const debugOverlay = element('debug');
   debugOverlay.hidden = !debug;
 
+  const hammerEquipped = (): boolean => {
+    const distance = distanceToWallFace(controls.position);
+    equippedState = equippedState
+      ? distance <= HAMMER_EQUIP_RANGE + 0.35
+      : distance <= HAMMER_EQUIP_RANGE;
+    return equippedState;
+  };
+
   const controls = new Controls(scene.renderer.domElement, {
     pick: (x, y) => scene.pick(x, y),
+    pickWall: (x, y) => scene.pickWall(x, y),
+    hammerEquipped,
+    onSwing: (point, reAim) => {
+      if (swingCooldown > 0 || pendingImpact) return false;
+      if (!hammerEquipped()) return false;
+      if (vLen(vSub(point, controls.position)) > HAMMER_SWING_RANGE) return false;
+      primeThudAudio(); // inside the click/tap gesture: unlocks audio
+      swingCooldown = SWING_DURATION + 0.12;
+      pendingImpact = { timer: SWING_IMPACT_TIME, point, reAim };
+      scene.startHammerSwing();
+      return true;
+    },
     rayThrough: (x, y) => scene.rayThrough(x, y),
     cameraBasis: () => scene.cameraBasis(),
     onGrab: (segmentId, point) => {
@@ -69,7 +106,11 @@ async function main(): Promise<void> {
     onHover: (segmentId) => {
       if (!controls.grabbing) scene.setHighlight(segmentId);
     },
-    onReset: () => dummy.reset(),
+    onReset: () => {
+      dummy.reset();
+      wall.reset();
+      pendingImpact = null;
+    },
     onEscape: () => {
       help.hidden = true;
       helpToggle.setAttribute('aria-expanded', 'false');
@@ -86,6 +127,8 @@ async function main(): Promise<void> {
   element<HTMLButtonElement>('reset').addEventListener('click', () => {
     controls.releaseGrab();
     dummy.reset();
+    wall.reset();
+    pendingImpact = null;
   });
   helpToggle.addEventListener('click', () => {
     help.hidden = !help.hidden;
@@ -155,6 +198,7 @@ async function main(): Promise<void> {
     }
 
     controls.update(frameSeconds);
+    // Camera transform first: impact re-pick raycasts through it.
     scene.camera.position.set(
       controls.position.x,
       controls.position.y,
@@ -164,13 +208,61 @@ async function main(): Promise<void> {
     scene.camera.rotation.y = controls.yaw;
     scene.camera.rotation.x = controls.pitch;
 
+    // Hammer equip + swing impact + near-wall hint. Hands busy holding
+    // a limb: hammer lowers until the grab is released.
+    const equipped = hammerEquipped();
+    scene.updateHammer(equipped && !controls.grabbing, frameSeconds);
+    if (swingCooldown > 0) swingCooldown -= frameSeconds;
+    if (pendingImpact) {
+      pendingImpact.timer -= frameSeconds;
+      if (pendingImpact.timer <= 0) {
+        const { reAim } = pendingImpact;
+        let { point } = pendingImpact;
+        pendingImpact = null;
+        // Re-validate at impact: the player may have backed away or
+        // turned during the windup. Desktop re-picks the crosshair.
+        if (reAim) {
+          const repick = scene.pickWall(0, 0);
+          if (repick) point = repick.point;
+          else point = vec(0, -999, 0); // whiff: turned off the wall
+        }
+        if (
+          equipped &&
+          vLen(vSub(point, controls.position)) <= HAMMER_SWING_RANGE
+        ) {
+          const direction = vSub(point, controls.position);
+          const result = wall.hit(point, direction);
+          scene.spawnDust(point, result.freed > 0 ? 64 : 40);
+          cameraShake = result.freed > 0 ? 1 : 0.55;
+          playThud(Math.min(1, 0.35 + result.freed * 0.22));
+        }
+      }
+    }
+    if (equipped && !wallHintShown) {
+      wallHintShown = true;
+      hint.textContent = coarsePointer
+        ? 'Tap the wall to swing the sledgehammer.'
+        : 'Click the wall to swing the sledgehammer.';
+      hint.classList.remove('faded');
+      window.setTimeout(() => hint.classList.add('faded'), 5000);
+    }
+
+    if (cameraShake > 0.01) {
+      const s = cameraShake * 0.012;
+      scene.camera.rotation.y += (Math.random() - 0.5) * 2 * s;
+      scene.camera.rotation.x += (Math.random() - 0.5) * 2 * s;
+      cameraShake *= Math.exp(-9 * frameSeconds);
+    }
+
     accumulator += frameSeconds;
     physicsMs = 0;
     while (accumulator >= PHYSICS_DT) {
+      wall.beginStep();
       physicsMs += dummy.step(PHYSICS_DT);
+      wall.endStep();
       accumulator -= PHYSICS_DT;
     }
-    scene.update(dummy, accumulator / PHYSICS_DT);
+    scene.update(dummy, wall, accumulator / PHYSICS_DT, frameSeconds);
     scene.render();
 
     if (debug) {
@@ -181,7 +273,7 @@ async function main(): Promise<void> {
         debugOverlay.textContent = [
           `fps ${fps}  frame ${frameTimeEma.toFixed(1)} ms  quality ${qualityLevel}`,
           `physics ${physicsMs.toFixed(2)} ms/frame @120 Hz`,
-          `bodies ${dummy.segments.length}  joints ${dummy.jointCount}`,
+          `bodies ${dummy.segments.length}  joints ${dummy.jointCount}  bricks ${wall.intactCount}/${wall.brickCount} intact`,
           `grabbed ${grabbed ?? '-'}  stretch ${dummy.grabStretch.toFixed(3)} m`,
           `camera ${controls.position.x.toFixed(2)}, ${controls.position.y.toFixed(2)}, ${controls.position.z.toFixed(2)}`,
         ].join('\n');
