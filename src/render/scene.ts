@@ -651,6 +651,15 @@ export class GameScene {
       const rot = qSlerp(brick.prevRotation, brick.rotation, alpha);
       mesh.position.set(pos.x, pos.y, pos.z);
       mesh.quaternion.set(rot.x, rot.y, rot.z, rot.w);
+      if (!brick.freed && brick.health < WALL.maxHealth) {
+        // Deterioration you can see in silhouette, not just tint: a
+        // damaged brick works loose, protruding and tilting as its
+        // health drops, before it breaks free.
+        const damage = 1 - brick.health / WALL.maxHealth;
+        mesh.position.z += damage * 0.04;
+        mesh.rotation.z += damage * 0.05 * (brickRandom(index, 21) - 0.5) * 2;
+        mesh.rotation.x += damage * 0.04;
+      }
       if (this.brickShownHealth[index] !== brick.health) {
         this.brickShownHealth[index] = brick.health;
         const damage = 1 - brick.health / WALL.maxHealth;

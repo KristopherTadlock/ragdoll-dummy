@@ -28,14 +28,32 @@ export function registerServiceWorker(onUpdateReady: () => void): void {
     .register('./sw.js', { scope: './' })
     .then((registration) => {
         if (registration.waiting && navigator.serviceWorker.controller) {
-          onUpdateReady();
+          // A deploy landed since the last visit and this page just
+          // loaded the old build from cache: apply the update now
+          // instead of waiting for a toast tap. Nothing is in progress
+          // yet, and the controllerchange handler reloads into the new
+          // build. (First-play report: the toast was missed and the
+          // player stayed on the old version indefinitely.)
+          updateAccepted = true;
+          registration.waiting.postMessage('SKIP_WAITING');
         }
+        // Check for a newer deploy right away, not just hourly: if one
+        // is found it installs, waits, and the toast offers it; the
+        // next visit auto-applies it via the branch above.
+        void registration.update().catch(() => {});
         registration.addEventListener('updatefound', () => {
           const worker = registration.installing;
           if (!worker) return;
           worker.addEventListener('statechange', () => {
             if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-              onUpdateReady();
+              if (performance.now() < 15_000) {
+                // Found by the on-load update check: this visit started
+                // on a stale cached build, so take the new one now.
+                updateAccepted = true;
+                worker.postMessage('SKIP_WAITING');
+              } else {
+                onUpdateReady();
+              }
             }
           });
         });

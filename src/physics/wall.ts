@@ -1,9 +1,10 @@
 /**
  * Destructible brick wall behind the dummy (docs/DESIGN.md section 13).
  *
- * Each brick is its own Jolt body. Intact bricks are Static (mortared in
- * place): perfectly stable, zero solver cost, and the dummy collides
- * with them. A hammer hit damages intact bricks in a radius with
+ * Each brick is its own Jolt body. Intact bricks are Dynamic but added
+ * asleep (mortared in place): perfectly stable, near-zero solver cost,
+ * and the dummy collides with them. (Static bodies have zero inverse
+ * mass and never move when switched to Dynamic — learned the hard way.) A hammer hit damages intact bricks in a radius with
  * distance falloff; at zero health a brick breaks free as a Dynamic
  * body with an impulse. After every hit a support check frees bricks
  * left with nothing underneath, so holes grow upward and the wall
@@ -26,7 +27,6 @@ import {
 } from '../math';
 import {
   LAYER_MOVING,
-  LAYER_STATIC,
   type JoltBody,
   type PhysicsWorld,
   readQuat,
@@ -48,8 +48,8 @@ export const WALL = {
   brickMass: 12,
   maxHealth: 100,
   /** Hammer damage: full at the impact point, zero at this radius. */
-  hitRadius: 0.7,
-  hitDamage: 70,
+  hitRadius: 0.55,
+  hitDamage: 85,
 } as const;
 
 export const WALL_FRONT_Z = WALL.centerZ + WALL.depth / 2;
@@ -178,8 +178,13 @@ export class BrickWall {
         shape,
         new jolt.RVec3(spawn.position.x, spawn.position.y, spawn.position.z),
         new jolt.Quat(0, 0, 0, 1),
-        jolt.EMotionType_Static,
-        LAYER_STATIC,
+        // Dynamic but added asleep: a Static body has zero inverse
+        // mass, and SetMotionType does not recompute it, so bricks
+        // "freed" that way never moved (first-play report: the wall
+        // only darkened). Asleep dynamic bricks are perfectly stable
+        // until woken, and freed bricks actually fall.
+        jolt.EMotionType_Dynamic,
+        LAYER_MOVING,
       );
       settings.mOverrideMassProperties = jolt.EOverrideMassProperties_CalculateInertia;
       settings.mMassPropertiesOverride.mMass = spawn.half ? WALL.brickMass / 2 : WALL.brickMass;
@@ -253,7 +258,14 @@ export class BrickWall {
     for (const record of this.records) {
       const { state } = record;
       if (state.freed) continue;
-      const distance = vLen(vSub(state.position, point));
+      // Planar distance on the wall face: the impact point sits on the
+      // front surface, so 3D distance to the brick center would tax
+      // every hit by the half-depth and bricks would only darken
+      // without breaking (first-play report).
+      const distance = Math.hypot(
+        state.position.x - point.x,
+        state.position.y - point.y,
+      );
       const damage = damageFalloff(distance);
       if (damage <= 0) continue;
       damaged++;
@@ -274,7 +286,7 @@ export class BrickWall {
    * score. A staggered brick losing one of its two supports keeps
    * ~0.47 (mortared to the other, stays), but a wall trying to arch /
    * cantilever over a wide hole decays by ~half per course and falls
-   * below the 0.25 threshold within a course or two — so holes eat
+   * below the 0.35 threshold within a course or two — so holes eat
    * upward without one missing brick avalanching the whole wall.
    * Loops until stable.
    */
@@ -287,11 +299,11 @@ export class BrickWall {
       for (const record of this.records) {
         const { state } = record;
         if (state.freed || state.spawn.course === 0) continue;
-        if ((scores.get(state.spawn.index) ?? 0) < 0.25) {
+        if ((scores.get(state.spawn.index) ?? 0) < 0.35) {
           // Mostly gravity: a gentle nudge toward the player side so it
           // topples out of the wall plane instead of sliding straight
           // down through the hole it came from.
-          this.freeBrick(record, vScale(swingDir, -0.35), 0.25);
+          this.freeBrick(record, vScale(swingDir, -1), 1);
           freedTotal++;
           changed = true;
         }
@@ -339,23 +351,39 @@ export class BrickWall {
     state.prevPosition = { ...state.position };
     state.prevRotation = { ...state.rotation };
 
+    // Nudge out of the wall plane along the impulse: a freed brick
+    // wedged between static neighbors with 2 cm gaps and high friction
+    // otherwise absorbs the impulse in the contact solver and sleeps
+    // in place, freed but visually still part of the wall.
+    const nudge = vScale(vNorm(impulseDir), 0.1);
+    state.position = vAdd(state.position, nudge);
+    state.prevPosition = { ...state.position };
+    bodyInterface.SetPositionAndRotation(
+      body.GetID(),
+      new jolt.RVec3(state.position.x, state.position.y, state.position.z),
+      new jolt.Quat(state.rotation.x, state.rotation.y, state.rotation.z, state.rotation.w),
+      jolt.EActivation_Activate,
+    );
     bodyInterface.SetObjectLayer(body.GetID(), LAYER_MOVING);
     bodyInterface.SetMotionType(
       body.GetID(),
       jolt.EMotionType_Dynamic,
       jolt.EActivation_Activate,
     );
-    const mass = state.spawn.half ? WALL.brickMass / 2 : WALL.brickMass;
     const jitter = vec(
       (brickRandom(state.spawn.index, 1) - 0.5) * 0.6,
       0.35 + brickRandom(state.spawn.index, 2) * 0.3,
       (brickRandom(state.spawn.index, 3) - 0.5) * 0.6,
     );
     const velocity = vAdd(vScale(impulseDir, 2.4 * strength), vScale(jitter, strength));
-    bodyInterface.AddImpulse(
+    // Set velocity directly (and wake): AddImpulse on a just-converted
+    // static body was absorbed without motion in headless tests —
+    // freed bricks slept in their slots.
+    bodyInterface.SetLinearVelocity(
       body.GetID(),
-      new jolt.Vec3(velocity.x * mass, velocity.y * mass, velocity.z * mass),
+      new jolt.Vec3(velocity.x, velocity.y, velocity.z),
     );
+    bodyInterface.ActivateBody(body.GetID());
     bodyInterface.SetAngularVelocity(
       body.GetID(),
       new jolt.Vec3(
@@ -381,10 +409,11 @@ export class BrickWall {
       );
       bodyInterface.SetMotionType(
         body.GetID(),
-        jolt.EMotionType_Static,
+        jolt.EMotionType_Dynamic,
         jolt.EActivation_DontActivate,
       );
-      bodyInterface.SetObjectLayer(body.GetID(), LAYER_STATIC);
+      bodyInterface.SetObjectLayer(body.GetID(), LAYER_MOVING);
+      bodyInterface.DeactivateBody(body.GetID());
       state.position = { ...state.spawn.position };
       state.rotation = quat();
       state.prevPosition = { ...state.spawn.position };

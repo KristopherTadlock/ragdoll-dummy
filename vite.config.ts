@@ -1,6 +1,18 @@
+import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import pkg from './package.json' with { type: 'json' };
+
+/** Version + commit, so the HUD shows exactly which build is running
+ * (a bare package version cannot distinguish deploys). */
+function buildVersion(): string {
+  try {
+    const sha = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
+    return `${pkg.version}+${sha}`;
+  } catch {
+    return pkg.version;
+  }
+}
 
 /**
  * Emits dist/sw.js with a precache list of the exact emitted assets and a
@@ -105,7 +117,7 @@ export default defineConfig({
   // subpath, behind any static server, and offline from the SW cache.
   base: './',
   define: {
-    __BUILD_VERSION__: JSON.stringify(pkg.version),
+    __BUILD_VERSION__: JSON.stringify(buildVersion()),
   },
   build: {
     target: 'es2022',

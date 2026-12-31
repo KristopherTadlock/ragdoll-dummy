@@ -380,7 +380,7 @@ a first-person sledgehammer viewmodel (slides in lower-right, idle sway);
 leaving range lowers it.
 
 - **Bricks** are individual Jolt bodies with matching meshes (procedural
-  texture, per-brick tint). Intact bricks are Static — mortared, perfectly
+  texture, per-brick tint). Intact bricks are asleep-dynamic — mortared, perfectly
   stable, zero solver cost — and the dummy collides with them. Freed
   bricks become Dynamic with an impulse away from the player.
 - **Damage:** a hit damages intact bricks within 0.7 m of the impact
