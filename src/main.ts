@@ -144,7 +144,18 @@ async function main(): Promise<void> {
 
   setupThumbstick(controls, () => hint.classList.add('faded'));
   window.addEventListener('resize', () => scene.resize());
-  window.addEventListener('orientationchange', () => scene.resize());
+  // iOS Safari: URL-bar show/hide and rotation resize the visual
+  // viewport without always firing window resize, and orientationchange
+  // fires before dimensions settle — re-check after a beat too.
+  window.visualViewport?.addEventListener('resize', () => scene.resize());
+  window.addEventListener('orientationchange', () => {
+    scene.resize();
+    window.setTimeout(() => scene.resize(), 150);
+    window.setTimeout(() => scene.resize(), 450);
+  });
+  // iOS ignores user-scalable=no for pinch; without this a two-finger
+  // camera gesture can page-zoom and leave the canvas under-filled.
+  document.addEventListener('gesturestart', (event) => event.preventDefault());
 
   loading.remove();
 

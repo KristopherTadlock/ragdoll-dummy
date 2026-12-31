@@ -556,11 +556,17 @@ export class GameScene {
   }
 
   resize(): void {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    // Layout viewport, not innerWidth/innerHeight: on iOS Safari those
+    // change with the URL bar and can lag rotation, and setSize's
+    // inline pixel style then left the canvas under-filling the frame
+    // (first-play report, mobile). The canvas CSS is fixed inset-0
+    // 100%x100%, so updateStyle=false lets CSS own the displayed size
+    // and this only sizes the drawing buffer + aspect.
+    const width = document.documentElement.clientWidth || window.innerWidth;
+    const height = document.documentElement.clientHeight || window.innerHeight;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    this.renderer.setSize(width, height, false);
   }
 
   /** Quality 0 = high, 1 = medium, 2 = low (pixel ratio + shadows). */
