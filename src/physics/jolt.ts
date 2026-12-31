@@ -56,9 +56,10 @@ export function createWorld(jolt: JoltModule): PhysicsWorld {
   settings.mBroadPhaseLayerInterface = broadPhase;
   settings.mObjectVsBroadPhaseLayerFilter =
     new jolt.ObjectVsBroadPhaseLayerFilterTable(broadPhase, 2, pairFilter, 2);
-  settings.mMaxBodies = 64;
-  settings.mMaxBodyPairs = 1024;
-  settings.mMaxContactConstraints = 1024;
+  // 15 dummy segments + grab anchor + ground + ~162 wall bricks.
+  settings.mMaxBodies = 512;
+  settings.mMaxBodyPairs = 4096;
+  settings.mMaxContactConstraints = 4096;
 
   const joltInterface = new jolt.JoltInterface(settings);
   jolt.destroy(settings);
