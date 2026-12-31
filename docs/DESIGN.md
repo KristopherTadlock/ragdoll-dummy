@@ -370,3 +370,39 @@ boundary.
    shadows, grab feedback, quality scaling.
 4. **Ship:** PWA manifest/service worker/offline, Actions CI + Pages
    deploy, first tagged Release zip, README with controls and a play link.
+
+## 13. Brick wall + sledgehammer (added 2026-12-31, Michael's request)
+
+A destructible brick wall stands behind the dummy (front face z ≈ -3.09,
+4.8 m wide × 2.6 m tall, staggered courses with half bricks at the edges
+of offset rows, ~162 bricks). Walking within 3 m of the wall face equips
+a first-person sledgehammer viewmodel (slides in lower-right, idle sway);
+leaving range lowers it.
+
+- **Bricks** are individual Jolt bodies with matching meshes (procedural
+  texture, per-brick tint). Intact bricks are Static — mortared, perfectly
+  stable, zero solver cost — and the dummy collides with them. Freed
+  bricks become Dynamic with an impulse away from the player.
+- **Damage:** a hit damages intact bricks within 0.7 m of the impact
+  point with distance falloff (70 at center → 0 at the rim, pure function
+  `damageFalloff`). Two solid hits break the struck brick; neighbors
+  darken/crack-tint as health drops, so the wall visibly deteriorates
+  before it breaks. At zero health a brick breaks free.
+- **Support cascade:** each brick has a support score (bottom course 1;
+  otherwise width-fraction resting on intact bricks below × best
+  supporter's score). Below 0.25 a brick comes loose and falls. Losing
+  one of two staggered supports keeps ~0.47 (stays mortared), but
+  arching/cantilevering over a wide hole decays ~half per course, so
+  holes eat upward without one missing brick avalanching the wall.
+- **Swing:** desktop click with the crosshair on the wall while equipped
+  (a limb nearer than the wall still grabs — the dummy stays grabbable
+  at the wall). iPad: a quick tap (≤350 ms, ≤14 px movement) on the wall
+  swings; dragging from the wall pans like empty space, and a second
+  finger still starts a pinch. One swing per click/tap, ~0.54 s cooldown,
+  damage lands at the animation's impact moment (~0.2 s) after
+  re-validating range/aim. Dust burst, small camera shake, synthesized
+  WebAudio thud (no assets).
+- **Reset** (R / button) rebuilds the wall pristine by teleporting the
+  existing bodies back and restoring health — same body-reuse pattern as
+  the dummy reset, no per-reset heap leak.
+- World body/pair/contact caps raised (512 / 4096 / 4096) for the bricks.

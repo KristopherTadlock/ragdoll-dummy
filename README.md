@@ -4,7 +4,9 @@ A first-person 3D physics toy for desktop and iPad. You are a camera in an
 empty flat space with one wooden artist's mannequin: a passive ragdoll with
 a fully jointed skeleton, realistic per-segment mass (70 kg total), and
 anatomical joint limits. Grab a limb, lift the dummy off the ground by it,
-drag it around, let go, and watch it fall.
+drag it around, let go, and watch it fall. Behind the dummy stands a brick
+wall: walk up to it and a sledgehammer appears in your hands — swing at the
+wall and it cracks, deteriorates, and breaks apart brick by brick.
 
 **Play:** https://kristophertadlock.github.io/ragdoll-dummy/
 
@@ -23,11 +25,12 @@ as a zip if you want to serve it yourself.
 | Click | Capture the mouse (pointer lock) |
 | Mouse | Pan camera (look around) |
 | Hold left-click on a limb | Grab it; look up to lift, release to drop or throw |
+| Click the brick wall (near it) | Swing the sledgehammer; repeated hits break the wall apart |
 | Mouse wheel while grabbing | Push/pull the dummy |
 | W A S D | Move |
 | Q / E (or Ctrl / Space) | Move down / up |
 | Shift | Move faster |
-| R | Reset the dummy (respawns standing, then collapses) |
+| R | Reset the dummy and rebuild the wall |
 | Esc | Release the mouse |
 
 ### iPad (touch)
@@ -36,10 +39,11 @@ as a zip if you want to serve it yourself.
 | --- | --- |
 | One finger on a limb | Grab and drag it |
 | One finger on empty space | Pan camera |
+| Tap the brick wall (near it) | Swing the sledgehammer (dragging from the wall still pans) |
 | Second finger vertical drag while grabbing | Adjust grab depth |
 | Pinch (not grabbing) | Dolly camera |
 | Virtual thumbstick (lower left) | Move |
-| Reset button | Respawn the dummy |
+| Reset button | Respawn the dummy and rebuild the wall |
 
 Add `?debug` to the URL for FPS, physics step time, body/joint counts, and
 collider wireframes.
@@ -58,6 +62,10 @@ collider wireframes.
   so lifting by one wrist dangles the full 70 kg from that arm.
 - Fixed 120 Hz physics timestep with render interpolation; CCD
   (linear-cast) on every dummy body so thrown limbs don't tunnel.
+- The wall is ~160 individual brick bodies (`src/physics/wall.ts`), mortared
+  (static) until hammer damage frees them; a support-score cascade drops
+  bricks left over a hole. Hammer thud and dust are synthesized/procedural —
+  still no audio or texture assets.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the full design.
 
