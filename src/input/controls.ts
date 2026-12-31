@@ -99,10 +99,12 @@ const TAP_MAX_PX = 14;
 const clamp = (v: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, v));
 
+export const CAMERA_SPAWN = { position: vec(0, 1.7, 3.4), yaw: 0, pitch: -0.12 };
+
 export class Controls {
-  position: Vec3 = vec(0, 1.7, 3.4);
-  yaw = 0; // facing -Z at yaw 0
-  pitch = -0.12;
+  position: Vec3 = { ...CAMERA_SPAWN.position };
+  yaw = CAMERA_SPAWN.yaw; // facing -Z at yaw 0
+  pitch = CAMERA_SPAWN.pitch;
   sensitivity = 1;
 
   private readonly canvas: HTMLCanvasElement;
@@ -519,12 +521,25 @@ export class Controls {
   }
 
   private clampCamera(): void {
-    this.position.y = clamp(this.position.y, 0.25, 6);
+    this.position.y = clamp(this.position.y, 0.5, 6);
     const horizontal = Math.hypot(this.position.x, this.position.z);
     if (horizontal > 12) {
       this.position.x *= 12 / horizontal;
       this.position.z *= 12 / horizontal;
     }
+  }
+
+  /** Back to spawn viewpoint, keys cleared. Reset must include the
+   * camera: Q/Ctrl/wheel can put the eye at floor level, and a reset
+   * that only rebuilt the dummy/wall left the player stuck there
+   * (first-play report). */
+  resetCamera(): void {
+    this.releaseGrab();
+    this.position = { ...CAMERA_SPAWN.position };
+    this.yaw = CAMERA_SPAWN.yaw;
+    this.pitch = CAMERA_SPAWN.pitch;
+    this.keys.clear();
+    this.stickVector = vec();
   }
 
   // ------------------------------------------------------------- keyboard
