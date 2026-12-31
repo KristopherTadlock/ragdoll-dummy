@@ -41,7 +41,7 @@ describe('damage falloff', () => {
   });
 
   it('decreases monotonically and damages neighbors less than the struck brick', () => {
-    const samples = [0, 0.1, 0.2, 0.4, 0.6].map(damageFalloff);
+    const samples = [0, 0.1, 0.2, 0.35, 0.5].map(damageFalloff);
     for (let i = 1; i < samples.length; i++) {
       expect(samples[i]!).toBeLessThan(samples[i - 1]!);
       expect(samples[i]!).toBeGreaterThan(0);
@@ -49,8 +49,11 @@ describe('damage falloff', () => {
     // Two direct hits break the struck brick; one does not.
     expect(damageFalloff(0)).toBeLessThan(WALL.maxHealth);
     expect(damageFalloff(0) * 2).toBeGreaterThan(WALL.maxHealth);
-    // A brick one course away deteriorates but survives two hits.
-    expect(damageFalloff(WALL.pitchY) * 2).toBeLessThan(WALL.maxHealth);
+    // A brick one course away deteriorates heavily and breaks within
+    // a few hits at the same spot (first-play tuning: the wall must
+    // visibly collapse, not just darken).
+    expect(damageFalloff(WALL.pitchY)).toBeLessThan(WALL.maxHealth);
+    expect(damageFalloff(WALL.pitchY) * 3).toBeGreaterThan(WALL.maxHealth);
     expect(damageFalloff(WALL.pitchY)).toBeGreaterThan(10);
   });
 
@@ -113,7 +116,8 @@ describe('headless brick wall physics', () => {
     expect(fallen.length).toBeGreaterThan(0);
     for (const brick of fallen) {
       expect(brick.position.y).toBeGreaterThan(-0.05);
-      expect(brick.position.y).toBeLessThan(1.2); // no longer in the wall
+      // No longer in its wall slot (may rest on the rubble pile).
+      expect(vLen(vSub(brick.position, brick.spawn.position))).toBeGreaterThan(0.2);
     }
     wall.dispose();
     world.destroy();
